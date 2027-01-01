@@ -3,6 +3,8 @@ import { defineConfig } from 'vite'
 import { createApi } from './server.ts'
 
 export default defineConfig({
+  // 기본 차단 목록에 노트 데이터를 더한다. 없으면 개발 서버가 data 폴더를 파일 그대로 내준다.
+  server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**'] } },
   plugins: [{
     name: 'api',
     configureServer(server) {

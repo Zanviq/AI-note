@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -56,6 +56,17 @@ test('타자로 쓴 글자로 노트를 찾는다', async (t) => {
   assert.deepEqual(await search('pen'), [200, []])
   assert.deepEqual(await search('1%P'), [200, []])
   assert.equal((await search(''))[0], 400)
+})
+
+test('모르는 도메인으로 온 요청은 거절한다', async (t) => {
+  const server = createServer(createApi(newDir())).listen(0)
+  t.after(() => server.close())
+  const status = (host) => new Promise((resolve, reject) =>
+    get({ port: server.address().port, path: '/api/notes', headers: { host } }, (res) => resolve(res.resume().statusCode)).on('error', reject))
+  process.env.ALLOWED_HOSTS = 'note.example.com'
+  t.after(() => { delete process.env.ALLOWED_HOSTS })
+  for (const host of ['localhost:3000', '192.168.0.42:3000', '[::1]:3000', 'note.example.com']) assert.equal(await status(host), 200, host)
+  for (const host of ['evil.example', '192.168.0.42.evil.example:3000', 'localhost.evil.example']) assert.equal(await status(host), 403, host)
 })
 
 test('폴더를 지워도 노트는 남는다', async (t) => {

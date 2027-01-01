@@ -1,0 +1,800 @@
+import { newId, noteItems, patchNote, saveItems, upload, type Note } from './api.ts'
+import { exportNote } from './export.ts'
+import { icon } from './icons.ts'
+import {
+  LINE_HEIGHT, PAGE_H, PAGE_W, bounds, caught, clipTo, drawItem, drawPage, fileUrl, hits, isStroke, onPicture, pageAt, pageTops,
+  shifted, union, within, type Box, type Item, type Page, type Picture, type Point, type Shift, type Spot, type Stroke, type TextBox,
+} from './ink.ts'
+import { openPdf, type Pdf } from './pdf.ts'
+import { tidy } from './shape.ts'
+import { dropTab, keepTab, openTabs } from './tabs.ts'
+import { createToolbar } from './toolbar.ts'
+import { askName, busy, esc, menu } from './ui.ts'
+import { HEAD, clampView, fitScale, toDocument, zoomAt, type View } from './view.ts'
+
+type Change = { add: Item[]; remove: Item[] }
+/** 지금 쓰고 있는 포인터 하나 */
+type Action = {
+  id: number
+  type: string
+  kind: 'draw' | 'erase' | 'lasso' | 'text' | 'move' | 'scale' | 'none'
+  page: number
+  start: Spot
+  spot: Spot
+  startedAt: number
+  stroke?: Stroke
+  straight?: boolean
+  /** 펜을 멈춘 자리. 잠깐 그대로 있으면 반듯한 도형으로 바꾼다. */
+  rest?: { spot: Spot; timer: number }
+  tidied?: boolean
+  erased: Item[]
+  loop: Spot[]
+}
+type Selection = { page: number; items: Item[]; box: Box; shift?: Shift }
+
+/** 펜을 뗀 직후에 닿는 손은 손바닥으로 본다. */
+const PALM_MS = 500
+const TAP = 8
+const HOLD_MS = 500
+const THUMB = 0.2
+
+/** 탭을 오갈 때 보던 자리를 기억한다. */
+const places = new Map<string, { view: View; fit: number }>()
+
+export async function openEditor(root: HTMLElement, note: Note, fail: (error: unknown, message?: string) => void) {
+  const items = new Map<string, Item[]>()
+  for (const item of await noteItems(note.id)) items.set(item.page, [...(items.get(item.page) ?? []), item])
+  for (const list of items.values()) list.sort((a, b) => a.at - b.at)
+  const on = (page: Page) => items.get(page.id) ?? []
+  keepTab(note)
+
+  const css = getComputedStyle(document.documentElement)
+  const ACCENT = css.getPropertyValue('--a').trim(), DESK = css.getPropertyValue('--bg').trim()
+  root.innerHTML = `
+    <div class="editor">
+      <header class="bar">
+        <a class="icon" href="#${note.folderId ? `folder/${note.folderId}` : ''}" aria-label="문서 목록으로">${icon('back')}</a>
+        <nav class="tabs" aria-label="열린 문서"></nav>
+        <button type="button" class="icon" data-do="undo" aria-label="실행 취소" title="실행 취소">${icon('undo')}</button>
+        <button type="button" class="icon" data-do="redo" aria-label="다시 실행" title="다시 실행">${icon('redo')}</button>
+        <button type="button" class="icon" data-do="pages" aria-label="쪽 목록" title="쪽 목록">${icon('pages')}</button>
+        <button type="button" class="icon" data-do="more" aria-label="더 보기" title="더 보기">${icon('more')}</button>
+      </header>
+      <div class="desk">
+        <div class="paper">
+          <canvas></canvas>
+          <canvas role="img" aria-label="필기하는 종이"></canvas>
+          <div class="selection" hidden>
+            <button type="button" data-do="copy">복제</button>
+            <button type="button" data-do="delete" class="danger">삭제</button>
+          </div>
+          <button type="button" class="count" data-do="pages" aria-label="쪽 목록"></button>
+          <div class="toolbar" role="toolbar" aria-label="필기 도구"></div>
+        </div>
+        <aside class="panel" aria-label="쪽 목록" hidden>
+          <header><h2>쪽</h2><button type="button" class="add" data-do="add-page">${icon('plus')}쪽 추가</button><button type="button" class="icon" data-do="pages" aria-label="닫기">${icon('close')}</button></header>
+          <ol></ol>
+        </aside>
+      </div>
+    </div>`
+
+  const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!
+  const paper = $('.paper')
+  const [base, live] = root.querySelectorAll('canvas')
+  const baseCtx = base.getContext('2d')!
+  const liveCtx = live.getContext('2d')!
+  const selectionBar = $('.selection')
+  const count = $('.count')
+  const panel = $('.panel')
+
+  let tops = pageTops(note.pages)
+  let size = { w: 0, h: 0 }
+  let view: View = { x: 0, y: HEAD, s: 1 }
+  let dpr = 1
+  let frame = 0
+  let fling = 0
+  let action: Action | null = null
+  let selection: Selection | null = null
+  let editing: { box: TextBox; old?: TextBox; area: HTMLTextAreaElement } | null = null
+  let lastPen = -Infinity
+  let speed = { x: 0, y: 0, at: 0 }
+  let pdf: Pdf | undefined
+  let closed = false
+  const touches = new Map<number, Spot>()
+  let tapStart: { spot: Spot; at: number } | null = null
+  const undo: Change[] = []
+  const redo: Change[] = []
+
+  const bar = createToolbar($('.toolbar'), {
+    change() {
+      if (bar.tools.active !== 'lasso') select(null)
+      commitText()
+      redraw()
+    },
+    image: pickPicture,
+    clearPage() {
+      const gone = on(note.pages[here()])
+      if (gone.length) commit({ add: [], remove: gone })
+    },
+  })
+  const { tools } = bar
+
+  if (note.file) {
+    openPdf(fileUrl(note.file), () => redraw()).then((opened) => {
+      if (closed) return opened.close()
+      pdf = opened
+      redraw()
+      if (!panel.hidden) drawPanel()
+    }).catch((error) => fail(error, 'PDF를 불러오지 못했어요. 필기는 그대로 있어요.'))
+  }
+
+  // ---- 그리기 ----
+  const toPage = (ctx: CanvasRenderingContext2D, page: number) =>
+    ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, (view.y + tops[page] * view.s) * dpr)
+
+  /** 화면 가운데에 있는 쪽 */
+  const here = () => {
+    const y = (size.h / 2 - view.y) / view.s
+    return Math.max(0, tops.findLastIndex((top, i) => i < note.pages.length && top <= y))
+  }
+
+  function redraw() {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0
+      view = clampView(view, size, tops.at(-1)!)
+      pdf?.begin()
+      baseCtx.setTransform(1, 0, 0, 1, 0, 0)
+      baseCtx.fillStyle = DESK
+      baseCtx.fillRect(0, 0, base.width, base.height)
+      const hidden = new Set<Item | undefined>(selection?.shift ? selection.items : [])
+      hidden.add(editing?.old)
+      note.pages.forEach((page, i) => {
+        const top = view.y + tops[i] * view.s
+        if (top > size.h || top + page.h * view.s < 0) return
+        toPage(baseCtx, i)
+        baseCtx.fillStyle = '#0000001a' // 책상에 놓인 종이의 가장자리와 그림자
+        baseCtx.fillRect(-1 / view.s, -1 / view.s, PAGE_W + 2 / view.s, page.h + 2 / view.s)
+        baseCtx.fillRect(0, 0, PAGE_W, page.h + 3 / view.s)
+        drawPage(baseCtx, page, on(page).filter((item) => !hidden.has(item)), note.paper,
+          page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
+      })
+      count.textContent = `${here() + 1} / ${note.pages.length}`
+      for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
+      drawLive()
+      placeText()
+    })
+  }
+
+  function drawOnPage(ctx: CanvasRenderingContext2D, item: Item, page: number, cache: boolean) {
+    ctx.save()
+    toPage(ctx, page)
+    clipTo(ctx, note.pages[page])
+    drawItem(ctx, item, cache)
+    ctx.restore()
+  }
+
+  /** 아직 정해지지 않은 것(쓰는 중인 획, 올가미, 고른 것)은 위쪽 캔버스에만 그린다. */
+  function drawLive() {
+    const ctx = liveCtx
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, live.width, live.height)
+    if (action?.stroke) drawOnPage(ctx, action.stroke, action.page, false)
+    const thin = 1.5 / view.s
+    ctx.strokeStyle = ACCENT
+    ctx.lineWidth = thin
+    if (action?.kind === 'lasso') {
+      toPage(ctx, action.page)
+      ctx.setLineDash([thin * 4, thin * 3])
+      ctx.beginPath()
+      for (const { x, y } of action.loop) ctx.lineTo(x, y)
+      ctx.stroke()
+    }
+    selectionBar.hidden = !selection || !!selection.shift
+    if (selection) {
+      const { page, shift, items: chosen, box } = selection
+      toPage(ctx, page)
+      ctx.save()
+      if (shift) {
+        clipTo(ctx, note.pages[page])
+        ctx.translate(shift.x + shift.dx, shift.y + shift.dy)
+        ctx.scale(shift.k, shift.k)
+        ctx.translate(-shift.x, -shift.y)
+        for (const item of chosen) drawItem(ctx, item)
+      }
+      ctx.setLineDash([thin * 4, thin * 3])
+      ctx.strokeRect(box.x, box.y, box.w, box.h)
+      ctx.setLineDash([])
+      ctx.fillStyle = ACCENT
+      ctx.beginPath()
+      ctx.arc(box.x + box.w, box.y + box.h, (7 / view.s) / (shift?.k ?? 1), 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+      const left = view.x + (box.x + box.w / 2) * view.s, top = view.y + (tops[page] + box.y) * view.s
+      selectionBar.style.left = `${Math.max(70, Math.min(size.w - 70, left))}px`
+      selectionBar.style.top = `${Math.max(HEAD, Math.min(size.h - 60, top - 56))}px`
+    }
+    ctx.setLineDash([])
+  }
+
+  // ---- 바꾸기, 되돌리기 ----
+  function apply({ add, remove }: Change) {
+    for (const item of remove) items.set(item.page, (items.get(item.page) ?? []).filter((other) => other !== item))
+    for (const item of add) items.set(item.page, [...(items.get(item.page) ?? []), item].sort((a, b) => a.at - b.at))
+    const only = add.length === 1 && !remove.length ? add[0] : undefined
+    // 획 하나를 더할 때 종이 전체를 다시 그리면 글이 많은 쪽에서 펜이 밀린다.
+    if (only && only === items.get(only.page)!.at(-1) && !frame) {
+      drawOnPage(baseCtx, only, note.pages.findIndex((p) => p.id === only.page), true)
+    } else redraw()
+    saveItems(note.id, add, remove).catch(fail)
+    for (const id of new Set([...add, ...remove].map((item) => item.page))) drawThumb(id)
+  }
+
+  function commit(change: Change) {
+    apply(change)
+    undo.push(change)
+    redo.length = 0
+    showHistory()
+    // 마지막 쪽에 쓰기 시작하면 다음 빈 쪽을 준비한다.
+    const last = note.pages.at(-1)!
+    if (!note.file && change.add.some((item) => item.page === last.id)) setPages([...note.pages, { id: newId(), h: PAGE_H }])
+  }
+
+  function step(from: Change[], to: Change[]) {
+    commitText()
+    const change = action ? undefined : from.pop()
+    if (!change) return
+    select(null)
+    const back = { add: change.remove, remove: change.add }
+    apply(back)
+    to.push(back)
+    showHistory()
+  }
+
+  function showHistory() {
+    $<HTMLButtonElement>('[data-do=undo]').disabled = !undo.length
+    $<HTMLButtonElement>('[data-do=redo]').disabled = !redo.length
+  }
+
+  function select(next: Selection | null) {
+    if (!next && !selection) return
+    selection = next
+    redraw()
+  }
+  const selectItems = (page: number, chosen: Item[]) =>
+    select(chosen.length ? { page, items: chosen, box: union(chosen.map(bounds)) } : null)
+
+  // ---- 글자 ----
+  function startText(page: number, at: Spot) {
+    const old = on(note.pages[page]).findLast((item): item is TextBox => item.tool === 'text' && within(bounds(item), at, 6))
+    const x = Math.min(at.x, PAGE_W - 160)
+    const box: TextBox = old ?? {
+      id: newId(), page: note.pages[page].id, at: Date.now(), tool: 'text', text: '',
+      x: Math.round(x), y: Math.round(at.y - tools.text.size * 0.7), w: PAGE_W - 40 - Math.round(x), ...tools.text,
+    }
+    const area = document.createElement('textarea')
+    area.value = box.text
+    area.maxLength = 20_000
+    area.ariaLabel = '글자'
+    area.style.color = box.color
+    area.style.lineHeight = String(LINE_HEIGHT)
+    area.oninput = placeText
+    area.onblur = commitText
+    area.onkeydown = (e) => { if (e.key === 'Escape') area.blur() }
+    paper.append(area)
+    editing = { box, old, area }
+    placeText()
+    area.focus({ preventScroll: true })
+    redraw()
+  }
+
+  function placeText() {
+    if (!editing) return
+    const { box, area } = editing
+    const page = note.pages.findIndex((p) => p.id === box.page)
+    area.style.left = `${view.x + box.x * view.s}px`
+    area.style.top = `${view.y + (tops[page] + box.y) * view.s}px`
+    area.style.width = `${box.w * view.s}px`
+    area.style.fontSize = `${box.size * view.s}px`
+    area.style.height = '0'
+    area.style.height = `${area.scrollHeight}px`
+  }
+
+  function commitText() {
+    if (!editing) return
+    const { box, old, area } = editing
+    editing = null
+    const text = area.value.trimEnd()
+    area.remove()
+    redraw()
+    if (text === (old?.text ?? '')) return
+    commit({ add: text ? [{ ...box, text }] : [], remove: old ? [old] : [] })
+  }
+
+  // ---- 사진 ----
+  function pickPicture() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/png,image/jpeg,image/webp,image/gif'
+    input.onchange = () => {
+      const file = input.files?.[0]
+      if (file) addPicture(file).catch((error) => fail(error, '사진을 넣지 못했어요. PNG, JPG, WebP, GIF만 넣을 수 있어요.'))
+    }
+    input.click()
+  }
+  async function addPicture(file: File) {
+    const index = here()
+    const page = note.pages[index]
+    const bitmap = await createImageBitmap(file)
+    const k = Math.min(1, (PAGE_W * 0.6) / bitmap.width, (page.h * 0.6) / bitmap.height)
+    const w = Math.round(bitmap.width * k), h = Math.round(bitmap.height * k)
+    bitmap.close()
+    const name = await upload(file)
+    if (closed || !note.pages.includes(page)) return
+    const middle = (size.h / 2 - view.y) / view.s - tops[index] - h / 2
+    const picture: Picture = {
+      id: newId(), page: page.id, at: Date.now(), tool: 'image', file: name, w, h,
+      x: (PAGE_W - w) / 2, y: Math.round(Math.max(20, Math.min(page.h - h - 20, middle))),
+    }
+    commit({ add: [picture], remove: [] })
+    bar.use('lasso')
+    selectItems(index, [picture])
+  }
+
+  // ---- 펜 ----
+  const spotOf = (e: MouseEvent): Spot => {
+    const rect = live.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+  const onPage = (spot: Spot, page: number): Spot => {
+    const { x, y } = toDocument(view, spot)
+    return { x, y: y - tops[page] }
+  }
+  const round = (n: number, digits: number) => Math.round(n * 10 ** digits) / 10 ** digits
+
+  function pointOf(e: PointerEvent, a: Action): Point {
+    const { x, y } = onPage(spotOf(e), a.page)
+    return [round(x, 1), round(y, 1), e.pointerType === 'pen' ? round(e.pressure, 3) : 0.5, Math.max(0, Math.round(e.timeStamp - a.startedAt))]
+  }
+
+  /** 고른 것의 손잡이나 안쪽을 잡았는지 */
+  function grab(spot: Spot): 'move' | 'scale' | null {
+    if (!selection) return null
+    const at = onPage(spot, selection.page)
+    const { box } = selection
+    if (Math.hypot(at.x - box.x - box.w, at.y - box.y - box.h) * view.s < 22) return 'scale'
+    return within(box, at, 10 / view.s) ? 'move' : null
+  }
+
+  function erase(a: Action, from: Spot, to: Spot) {
+    const radius = tools.eraser / 2
+    const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (radius * view.s)) || 1
+    for (let i = 1; i <= steps; i++) {
+      const at = toDocument(view, { x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps })
+      const index = pageAt(at.x, at.y, tops)
+      if (index < 0) continue
+      const page = note.pages[index]
+      const hit = on(page).filter((item) => isStroke(item) && hits(item, at.x, at.y - tops[index], radius))
+      if (!hit.length) continue
+      a.erased.push(...hit)
+      items.set(page.id, on(page).filter((item) => !hit.includes(item)))
+      redraw()
+    }
+  }
+
+  function begin(e: PointerEvent) {
+    const spot = spotOf(e)
+    const at = toDocument(view, spot)
+    const page = pageAt(at.x, at.y, tops)
+    const a: Action = { id: e.pointerId, type: e.pointerType, kind: 'none', page, start: spot, spot, startedAt: e.timeStamp, erased: [], loop: [] }
+    action = a
+    if (editing) return commitText() // 글자를 쓰다가 바깥을 누르면 마치기만 한다
+    const grabbed = grab(spot)
+    const used = e.buttons & 32 ? 'eraser' : tools.active // 32: 펜 뒤쪽 지우개
+    if (grabbed && used !== 'eraser') {
+      a.kind = grabbed
+      return
+    }
+    select(null)
+    if (used === 'eraser') {
+      a.kind = 'erase'
+      return erase(a, spot, spot)
+    }
+    if (page < 0) return
+    if (used === 'text') a.kind = 'text'
+    if (used === 'lasso') {
+      a.kind = 'lasso'
+      a.loop = [onPage(spot, page)]
+    }
+    if (used !== 'pen') return
+    const { tool, color, width, opacity, straight } = tools.pens[tools.index]
+    a.kind = 'draw'
+    a.straight = straight
+    a.stroke = { id: newId(), page: note.pages[page].id, at: Date.now(), tool, color, width, opacity, points: [pointOf(e, a)] }
+    live.style.mixBlendMode = tool === 'marker' ? 'multiply' : 'normal'
+    drawLive()
+  }
+
+  function waitForShape(a: Action) {
+    if (!a.stroke || a.straight || a.tidied) return
+    if (a.rest && Math.hypot(a.spot.x - a.rest.spot.x, a.spot.y - a.rest.spot.y) < 4) return
+    clearTimeout(a.rest?.timer)
+    a.rest = { spot: a.spot, timer: window.setTimeout(() => {
+      const points = a === action && tidy(a.stroke!.points)
+      if (!points) return
+      a.stroke!.points = points
+      a.tidied = true
+      drawLive()
+    }, HOLD_MS) }
+  }
+
+  function extend(e: PointerEvent, a: Action) {
+    if (a.tidied) return
+    const merged = e.getCoalescedEvents?.() ?? []
+    for (const part of merged.length ? merged : [e]) {
+      const spot = spotOf(part)
+      if (a.stroke) {
+        if (a.straight) a.stroke.points.length = 1
+        a.stroke.points.push(pointOf(part, a))
+      }
+      if (a.kind === 'erase') erase(a, a.spot, spot)
+      if (a.kind === 'lasso') a.loop.push(onPage(spot, a.page))
+      a.spot = spot
+    }
+    waitForShape(a)
+    if ((a.kind === 'move' || a.kind === 'scale') && selection) {
+      const { box, page } = selection
+      const from = onPage(a.start, page), to = onPage(a.spot, page)
+      const first = !selection.shift
+      // 가운데가 종이 밖으로 나가면 다시 잡을 수 없으므로 막는다.
+      const keep = (d: number, start: number, length: number, max: number) => Math.min(max - start - length / 2, Math.max(-start - length / 2, d))
+      selection.shift = a.kind === 'move'
+        ? { x: 0, y: 0, k: 1, dx: keep(to.x - from.x, box.x, box.w, PAGE_W), dy: keep(to.y - from.y, box.y, box.h, note.pages[page].h) }
+        : { x: box.x, y: box.y, k: Math.max(0.1, Math.min(10, ((to.x - box.x) + (to.y - box.y)) / (box.w + box.h))), dx: 0, dy: 0 }
+      if (first) redraw()
+    }
+    if (a.kind !== 'erase') drawLive()
+  }
+
+  /** 글자·올가미 도구로 한 곳을 톡 눌렀을 때 */
+  function tap(page: number, spot: Spot) {
+    const at = onPage(spot, page)
+    if (tools.active === 'text') return startText(page, at)
+    const item = on(note.pages[page]).findLast((i) => within(bounds(i), at, 6))
+    selectItems(page, item ? [item] : [])
+  }
+
+  function finish(discard = false) {
+    const a = action
+    action = null
+    if (!a) return
+    clearTimeout(a.rest?.timer)
+    const moved = Math.hypot(a.spot.x - a.start.x, a.spot.y - a.start.y) > TAP
+    if (a.stroke && !discard) commit({ add: [a.stroke], remove: [] })
+    if (a.erased.length) commit({ add: [], remove: a.erased })
+    if (a.kind === 'text' && !moved && !discard) tap(a.page, a.spot)
+    if (a.kind === 'lasso' && !discard) {
+      const loop = union(a.loop.map((p) => ({ ...p, w: 0, h: 0 })))
+      if (Math.max(loop.w, loop.h) * view.s < TAP) tap(a.page, a.spot)
+      else selectItems(a.page, on(note.pages[a.page]).filter((item) => caught(item, a.loop)))
+    }
+    if (selection?.shift) {
+      const { page, items: old, shift } = selection
+      if (discard) {
+        delete selection.shift
+        redraw()
+      } else {
+        const moved = old.map((item) => shifted(item, shift))
+        commit({ add: moved, remove: old })
+        selectItems(page, moved)
+      }
+    }
+    live.style.mixBlendMode = 'normal'
+    drawLive()
+  }
+
+  // ---- 손가락: 한 손가락 스크롤, 두 손가락 확대 ----
+  function moveTouch(e: PointerEvent, from: Spot) {
+    const to = spotOf(e)
+    const other = [...touches].find(([id]) => id !== e.pointerId)?.[1]
+    if (other) {
+      const before = Math.hypot(from.x - other.x, from.y - other.y)
+      const after = Math.hypot(to.x - other.x, to.y - other.y)
+      view = zoomAt(view, after / (before || 1), (from.x + other.x) / 2, (from.y + other.y) / 2, size)
+      view.x += (to.x - from.x) / 2
+      view.y += (to.y - from.y) / 2
+      speed = { x: 0, y: 0, at: e.timeStamp }
+    } else {
+      view.x += to.x - from.x
+      view.y += to.y - from.y
+      const ms = Math.max(1, e.timeStamp - speed.at)
+      speed = {
+        x: speed.x * 0.4 + ((to.x - from.x) / ms) * 0.6,
+        y: speed.y * 0.4 + ((to.y - from.y) / ms) * 0.6,
+        at: e.timeStamp,
+      }
+    }
+    if (tapStart && Math.hypot(to.x - tapStart.spot.x, to.y - tapStart.spot.y) > TAP) tapStart = null
+    view = clampView(view, size, tops.at(-1)!)
+    touches.set(e.pointerId, to)
+    redraw()
+  }
+
+  function glide(last: number) {
+    fling = requestAnimationFrame((now) => {
+      const ms = Math.min(50, Math.max(0, now - last))
+      view.x += speed.x * ms
+      view.y += speed.y * ms
+      speed.x *= Math.exp(-ms / 325)
+      speed.y *= Math.exp(-ms / 325)
+      redraw()
+      if (Math.hypot(speed.x, speed.y) > 0.02) glide(now)
+    })
+  }
+
+  live.onpointerdown = (e) => {
+    cancelAnimationFrame(fling)
+    if (e.pointerType !== 'touch') {
+      if (e.button !== 0 && !(e.buttons & 32)) return
+      finish()
+      touches.clear() // 먼저 닿아 있던 손은 손바닥이다
+      live.setPointerCapture(e.pointerId)
+      return begin(e)
+    }
+    if ((action && action.type !== 'touch') || e.timeStamp - lastPen < PALM_MS) return
+    live.setPointerCapture(e.pointerId)
+    const spot = spotOf(e)
+    if ((tools.finger || grab(spot)) && !action && !touches.size) return begin(e)
+    if (action) {
+      touches.set(action.id, action.spot)
+      finish(true)
+    }
+    tapStart = touches.size ? null : { spot, at: e.timeStamp }
+    touches.set(e.pointerId, spot)
+    speed = { x: 0, y: 0, at: e.timeStamp }
+  }
+  live.onpointermove = (e) => {
+    if (e.pointerType === 'pen') lastPen = e.timeStamp
+    if (action?.id === e.pointerId) return extend(e, action)
+    const from = touches.get(e.pointerId)
+    if (from) moveTouch(e, from)
+  }
+  live.onpointerup = live.onpointercancel = (e) => {
+    if (e.pointerType === 'pen') lastPen = e.timeStamp
+    if (action?.id === e.pointerId) return finish()
+    if (!touches.delete(e.pointerId) || touches.size) return
+    if (tapStart && e.type === 'pointerup' && e.timeStamp - tapStart.at < 300) {
+      if (editing) return commitText()
+      const { x, y } = toDocument(view, tapStart.spot)
+      const page = pageAt(x, y, tops)
+      if (page >= 0 && (tools.active === 'text' || tools.active === 'lasso')) return tap(page, tapStart.spot)
+    }
+    if (e.timeStamp - speed.at < 50) glide(performance.now())
+  }
+  live.oncontextmenu = (e) => e.preventDefault()
+  // iPad Safari가 펜을 스크롤이나 글자 선택으로 가져가지 않게 한다.
+  live.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false })
+  live.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    cancelAnimationFrame(fling)
+    if (action) return
+    const { x, y } = spotOf(e)
+    if (e.ctrlKey) view = zoomAt(view, Math.exp(-e.deltaY / 200), x, y, size)
+    else {
+      const unit = e.deltaMode === 1 ? 20 : 1
+      view.x -= e.deltaX * unit
+      view.y -= e.deltaY * unit
+    }
+    view = clampView(view, size, tops.at(-1)!)
+    redraw()
+  }, { passive: false })
+
+  // ---- 쪽 ----
+  function setPages(pages: Page[]) {
+    note.pages = pages
+    tops = pageTops(pages)
+    patchNote(note.id, { pages, updatedAt: Date.now() }).catch(fail)
+    redraw()
+    if (!panel.hidden) drawPanel()
+  }
+
+  function goTo(page: number) {
+    cancelAnimationFrame(fling)
+    view.y = HEAD - tops[page] * view.s
+    redraw()
+  }
+
+  function addPage() {
+    const next = here() + 1
+    const page = { id: newId(), h: PAGE_H }
+    select(null)
+    setPages(note.pages.toSpliced(next, 0, page))
+    goTo(next)
+  }
+
+  function movePage(index: number, by: number) {
+    const pages = [...note.pages]
+    pages.splice(index + by, 0, ...pages.splice(index, 1))
+    commitText()
+    select(null)
+    setPages(pages)
+    goTo(index + by)
+  }
+
+  function copyPage(index: number) {
+    commitText()
+    select(null)
+    const page = { ...note.pages[index], id: newId() }
+    const copies = on(note.pages[index]).map((item) => ({ ...item, id: newId(), page: page.id }))
+    items.set(page.id, copies)
+    setPages(note.pages.toSpliced(index + 1, 0, page))
+    if (copies.length) saveItems(note.id, copies, []).catch(fail)
+    goTo(index + 1)
+  }
+
+  function pageMenu(anchor: Element, id: string) {
+    const index = note.pages.findIndex((p) => p.id === id)
+    menu(anchor, [
+      ...(index > 0 ? [{ label: '위로 옮기기', run: () => movePage(index, -1) }] : []),
+      ...(index < note.pages.length - 1 ? [{ label: '아래로 옮기기', run: () => movePage(index, 1) }] : []),
+      { label: '복제', run: () => copyPage(index) },
+      ...(note.pages.length > 1 ? [{ label: '삭제', danger: true, run: () => deletePage(id) }] : []),
+    ])
+  }
+
+  function deletePage(id: string) {
+    const index = note.pages.findIndex((p) => p.id === id)
+    const gone = items.get(id) ?? []
+    if (note.pages.length < 2 || !confirm(`${index + 1}쪽을 삭제할까요?${gone.length ? ' 쪽에 쓴 필기도 함께 지워지고' : ''} 되돌릴 수 없어요.`)) return
+    commitText()
+    select(null)
+    setPages(note.pages.filter((p) => p.id !== id))
+    items.delete(id)
+    if (gone.length) saveItems(note.id, [], gone).catch(fail)
+    undo.length = redo.length = 0 // 없어진 쪽을 가리키는 기록이 남지 않게 한다
+    showHistory()
+  }
+
+  const seen = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      seen.unobserve(entry.target)
+      paintThumb(entry.target as HTMLCanvasElement).catch(fail)
+    }
+  }, { root: panel, rootMargin: '200px' })
+
+  async function paintThumb(canvas: HTMLCanvasElement) {
+    const page = note.pages.find((p) => p.id === canvas.dataset.page)
+    if (!page) return
+    const image = page.pdf === undefined ? undefined : await pdf?.thumbnail(page.pdf)
+    const ctx = canvas.getContext('2d')!
+    ctx.setTransform(THUMB, 0, 0, THUMB, 0, 0)
+    drawPage(ctx, page, on(page), note.paper, image)
+  }
+
+  function drawThumb(id: string) {
+    const canvas = panel.hidden ? null : panel.querySelector<HTMLCanvasElement>(`canvas[data-page="${id}"]`)
+    if (canvas) seen.observe(canvas)
+  }
+
+  function drawPanel() {
+    seen.disconnect()
+    $('.panel ol').innerHTML = note.pages.map((p, i) => `
+      <li><button type="button" class="thumb" data-go="${i}" aria-label="${i + 1}쪽으로 가기"><canvas width="${PAGE_W * THUMB}" height="${Math.round(p.h * THUMB)}" data-page="${p.id}"></canvas></button>
+        <div><span>${i + 1}</span><button type="button" class="icon" data-page-menu="${p.id}" aria-label="${i + 1}쪽 메뉴">${icon('more')}</button></div></li>`).join('')
+    for (const canvas of panel.querySelectorAll('canvas')) seen.observe(canvas)
+    redraw()
+  }
+
+  // ---- 단추 ----
+  function drawTabs() {
+    $('.tabs').innerHTML = openTabs().map(({ id, title }) => {
+      const name = esc(title || '제목 없음')
+      const now = id === note.id
+      return `<div${now ? ' class="now"' : ''}>${now
+        ? `<button type="button" data-do="rename" title="이름 바꾸기">${name}</button>`
+        : `<a href="#note/${id}">${name}</a>`}<button type="button" class="x" data-close="${id}" aria-label="${name} 닫기">${icon('close')}</button></div>`
+    }).join('')
+  }
+
+  async function rename() {
+    const title = await askName('이름 바꾸기', note.title)
+    if (title === null) return
+    note.title = title
+    patchNote(note.id, { title }).catch(fail)
+    keepTab(note)
+    drawTabs()
+  }
+
+  root.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest('button')
+    if (!b || b.closest('.toolbar')) return
+    const d = b.dataset
+    if (d.go) goTo(Number(d.go))
+    if (d.pageMenu) pageMenu(b, d.pageMenu)
+    if (d.close) {
+      const next = dropTab(d.close)
+      if (d.close === note.id) location.hash = next ? `note/${next.id}` : ''
+      else drawTabs()
+    }
+    if (d.do === 'undo') step(undo, redo)
+    if (d.do === 'redo') step(redo, undo)
+    if (d.do === 'rename') rename().catch(fail)
+    if (d.do === 'add-page') addPage()
+    if (d.do === 'more') {
+      commitText()
+      menu(b, [
+        { label: 'PDF로 내보내기', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
+        { label: '이름 바꾸기', run: () => { rename().catch(fail) } },
+      ])
+    }
+    if (d.do === 'pages') {
+      panel.hidden = !panel.hidden
+      if (!panel.hidden) drawPanel()
+    }
+    if (d.do === 'delete') removeSelected()
+    if (d.do === 'copy' && selection) {
+      const { page, items: old } = selection
+      const copies = old.map((item, i) => ({ ...shifted(item, { x: 0, y: 0, k: 1, dx: 24, dy: 24 }), id: newId(), at: Date.now() + i }))
+      commit({ add: copies, remove: [] })
+      selectItems(page, copies)
+    }
+  }
+  function removeSelected() {
+    if (!selection) return
+    const gone = selection.items
+    select(null)
+    commit({ add: [], remove: gone })
+  }
+
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest?.('input, textarea, dialog')) return
+    const key = e.key.toLowerCase()
+    if (selection && (key === 'delete' || key === 'backspace')) return removeSelected()
+    if (!(e.ctrlKey || e.metaKey) || (key !== 'z' && key !== 'y')) return
+    e.preventDefault()
+    if (key === 'y' || e.shiftKey) step(redo, undo)
+    else step(undo, redo)
+  }
+  addEventListener('keydown', onKey)
+  onPicture.add(redraw)
+  document.fonts.ready.then(() => { if (!closed) redraw() })
+
+  const resize = new ResizeObserver(() => {
+    const next = { w: paper.clientWidth, h: paper.clientHeight }
+    if (!next.w || !next.h) return
+    const was = size.w ? { view, fit: fitScale(size) } : places.get(note.id)
+    const fit = fitScale(next)
+    if (!was) view = { x: 0, y: HEAD, s: fit }
+    else {
+      // 폭이 바뀌면 배율을 맞추되, 보던 줄은 그대로 둔다.
+      const k = fit / was.fit
+      view = { x: was.view.x * k, y: HEAD + (was.view.y - HEAD) * k, s: was.view.s * k }
+    }
+    size = next
+    $('.tabs .now')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    dpr = devicePixelRatio
+    for (const canvas of [base, live]) {
+      canvas.width = Math.round(size.w * dpr)
+      canvas.height = Math.round(size.h * dpr)
+    }
+    redraw()
+  })
+  resize.observe(paper)
+  showHistory()
+  drawTabs()
+
+  return () => {
+    finish()
+    commitText()
+    closed = true
+    if (size.w) places.set(note.id, { view, fit: fitScale(size) })
+    bar.close()
+    pdf?.close()
+    resize.disconnect()
+    seen.disconnect()
+    onPicture.delete(redraw)
+    removeEventListener('keydown', onKey)
+    cancelAnimationFrame(frame)
+    cancelAnimationFrame(fling)
+  }
+}

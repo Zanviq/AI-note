@@ -1,0 +1,23 @@
+{
+  "name": "ai-note",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc && vite build",
+    "start": "node server.ts",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
+    "@fontsource-variable/wanted-sans": "^6.0.1",
+    "lucide": "^1.98.0",
+    "pdfjs-dist": "^6.5.438",
+    "perfect-freehand": "^1.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

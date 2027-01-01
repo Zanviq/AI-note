@@ -1,0 +1,55 @@
+import './style.css'
+import { getNote, onOffline } from './api.ts'
+import { openEditor } from './editor.ts'
+import { openLibrary } from './library.ts'
+import { dropTab } from './tabs.ts'
+
+const app = document.querySelector<HTMLElement>('#app')!
+const errorBox = document.querySelector<HTMLElement>('#error')!
+let timer = 0
+
+function fail(error: unknown, message = '저장하거나 불러오지 못했어요. 새로고침해 주세요.') {
+  console.error(error)
+  errorBox.textContent = message
+  errorBox.hidden = false
+  clearTimeout(timer)
+  timer = window.setTimeout(() => { errorBox.hidden = true }, 8000)
+}
+
+let offline = false
+onOffline((now) => {
+  if (now === offline) return
+  offline = now
+  clearTimeout(timer)
+  errorBox.textContent = '서버에 연결할 수 없어 아직 저장하지 못했어요. 창을 닫지 마세요. 연결되면 저장할게요.'
+  errorBox.hidden = !offline
+})
+
+let close = () => {}
+let visit = 0
+
+async function show() {
+  const mine = ++visit
+  close()
+  close = () => {}
+  const root = document.createElement('div')
+  const place = location.hash.slice(1)
+  let closeThis: () => void
+  if (place.startsWith('note/')) {
+    const id = place.slice(5)
+    const note = await getNote(id)
+    if (!note || note.trashedAt !== null) {
+      dropTab(id)
+      if (mine === visit) location.replace('#')
+      return
+    }
+    closeThis = await openEditor(root, note, fail)
+  } else closeThis = await openLibrary(root, place, fail)
+  // 여는 동안 다른 화면으로 옮겼으면 버린다.
+  if (mine !== visit) return closeThis()
+  close = closeThis
+  app.replaceChildren(root)
+}
+
+addEventListener('hashchange', () => show().catch((error) => fail(error)))
+show().catch((error) => fail(error))

@@ -19,6 +19,8 @@ npm run build && npm start   # 배포용 실행 (PORT, 기본 3000)
 노트는 `data/notes.db`(SQLite)에, PDF와 사진은 `data/files`에 저장된다. 백업할 때는 `data` 폴더를 통째로 복사한다. 위치는 `DATA_DIR`로 바꾼다.
 획마다 좌표, 필압, 시간을 남기므로 나중에 손글씨 인식에 쓸 수 있다.
 
+IP 주소나 `localhost`가 아닌 도메인으로 열려면 `ALLOWED_HOSTS=note.example.com`처럼 허용할 도메인을 적는다.
+
 아직 로그인이 없다. 주소를 아는 사람은 모든 노트를 보고 고칠 수 있으니 공개 주소에 올리기 전에 막아야 한다.
 
 화면을 고칠 때는 `DESIGN.md`의 기준을 따른다. 글꼴 Wanted Sans(OFL-1.1)와 아이콘 Lucide(ISC)를 쓰고, `src/art/`의 그림은 Gemini로 만들었다.

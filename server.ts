@@ -1,6 +1,7 @@
 import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs'
 import { readFile, rename, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
@@ -16,6 +17,15 @@ class HttpError extends Error {
   }
 }
 const check = (ok: unknown, status = 400) => { if (!ok) throw new HttpError(status) }
+
+/**
+ * 다른 사이트가 자기 도메인을 이 서버의 주소로 바꿔 노트를 읽는 것(DNS 리바인딩)을 막는다.
+ * IP 주소와 localhost는 그렇게 속일 수 없으므로 허용하고, 도메인은 ALLOWED_HOSTS(쉼표로 구분)에 적은 것만 받는다.
+ */
+function knownHost(host = '') {
+  const name = URL.parse(`http://${host}`)?.hostname ?? ''
+  return name === 'localhost' || isIP(name.replace(/^\[|\]$/g, '')) > 0 || (process.env.ALLOWED_HOSTS ?? '').split(',').includes(name || '-')
+}
 
 type Check = (v: any) => boolean
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v)
@@ -200,6 +210,7 @@ export function createApi(dataDir: string) {
     const reply = (status: number, value: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
     try {
+      check(knownHost(req.headers.host), 403)
       const url = new URL(req.url, 'http://local')
       if (url.pathname.startsWith('/api/files/')) {
         await file(req, res, url.pathname.slice('/api/files/'.length))

@@ -1,5 +1,5 @@
 import type { Stroke } from '../ink.ts'
-import { TUTOR_INK } from '../tutor/marks.ts'
+import { pencil } from '../tutor/marks.ts'
 import { useHand } from '../tutor/index.ts'
 import { loadHand, mark, measure, write, type Hand, type Inked } from './index.ts'
 
@@ -21,7 +21,7 @@ export function joinTutor() {
     // 글자 모양은 학생의 것이지만 색은 비서의 색이라 누가 썼는지 헷갈리지 않는다.
     write: (text, box, size, page, latex) => ready((hand) => {
       if (!knows(hand)) return null
-      const done = write(latex ? { text: '', latex } : { text }, box, { page: page.id, hand, size, color: TUTOR_INK })
+      const done = write(latex ? { text: '', latex } : { text }, box, { page: page.id, hand, size, color: pencil() })
       return done.overflow || done.missing.length ? null : strokes(done.ink)
     }),
   })

@@ -1,4 +1,4 @@
-import { glyph, partKey, random } from '../../src/hand/compose.ts'
+import { glyph, lends, partKey, random } from '../../src/hand/compose.ts'
 import { frame, partsOf } from '../../src/hand/hangul.ts'
 import { BLANK_HAND, type Hand, type Ink } from '../../src/hand/types.ts'
 import type { Line } from '../recognize/lines.ts'
@@ -56,18 +56,36 @@ async function check(rows: Put[][]) {
 }
 
 const probes = new Map<string, string[]>()
+const spread = (all: string[]) => Array.from({ length: Math.min(PROBES, all.length) }, (_, i) => all[Math.floor((i * all.length) / Math.min(PROBES, all.length))])
+/** 표본이 나온 자리의 글자와, 빌려 쓰일 다른 자리의 글자를 따로 고른다. 받침으로는 읽혀도 첫소리로는 안 읽히는 표본이 있다. */
 function probesOf(key: string) {
   let list = probes.get(key)
   if (!list) {
-    const all = COMMON.filter((c) => partsOf(c)!.some((p) => partKey(p) === key))
-    const step = Math.max(1, all.length / PROBES)
-    probes.set(key, (list = Array.from({ length: Math.min(PROBES, all.length) }, (_, i) => all[Math.floor(i * step)])))
+    const own = COMMON.filter((c) => partsOf(c)!.some((p) => partKey(p) === key))
+    const lent = COMMON.filter((c) => !own.includes(c) && partsOf(c)!.some((p) => lends(key, p)))
+    probes.set(key, (list = [...spread(own), ...spread(lent)]))
   }
   return list
 }
 
+/** 동그라미가 제대로 도는지. 판독기는 찌그러진 ㅇ도 앞뒤를 보고 읽어 주지만 사람 눈에는 ㄷ처럼 보인다. */
+export function round(ink: Ink) {
+  const { w, h } = frame(ink)
+  // 두 번에 나눠 그린 동그라미는 이어지는 쪽으로 뒤집어 잇는다.
+  const loop = ink.reduce<number[][]>((all, line) => {
+    const end = all.at(-1), a = line[0], b = line.at(-1)!
+    const back = end && Math.hypot(b[0] - end[0], b[1] - end[1]) < Math.hypot(a[0] - end[0], a[1] - end[1])
+    return [...all, ...(back ? [...line].reverse() : line)]
+  }, [])
+  const area = loop.reduce((sum, [x, y], i) => sum + x * loop[(i + 1) % loop.length][1] - y * loop[(i + 1) % loop.length][0], 0) / 2
+  const [a, b] = [loop[0], loop.at(-1)!]
+  // 진짜 필기의 동그라미는 대부분 상자의 0.6~0.85를 채우고, 처음과 끝이 상자 대각선의 0.3 안에서 만난다.
+  return Math.abs(area) > w * h * 0.55 && Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.hypot(w, h) * 0.4
+}
+
 /** 잘못 읽히는 표본을 뺀다. 판독기가 없으면 그대로 둔다. */
 export async function proof(lesson: Lesson, keep = 3) {
+  for (const key of Object.keys(lesson.parts)) if (key.startsWith('ㅇ:') && !(lesson.parts[key] = lesson.parts[key].filter((s) => round(s.ink))).length) delete lesson.parts[key]
   for (const list of [...Object.values(lesson.chars), ...Object.values(lesson.parts)]) list.sort((a, b) => a.cost - b.cost).splice(keep)
   const parts = Object.entries(lesson.parts).flatMap(([key, list]) => list.map((sample) => ({ key, sample, chars: probesOf(key) }))).filter((p) => p.chars.length)
   const chars = Object.entries(lesson.chars).filter(([char]) => partsOf(char)).flatMap(([char, list]) => list.map((sample) => ({ char, sample })))
@@ -82,7 +100,7 @@ export async function proof(lesson: Lesson, keep = 3) {
   const bad = new Set<unknown>()
   parts.forEach(({ sample }, i) => {
     const { mine, base } = found[i], sure = base.filter(Boolean).length
-    if (base.filter((ok, k) => ok && mine[k]).length < sure * 0.7) bad.add(sample)
+    if (base.filter((ok, k) => ok && mine[k]).length < sure * 0.8) bad.add(sample)
   })
   chars.forEach(({ sample }, i) => {
     const { mine, base } = found[parts.length + Math.floor(i / ROW)], k = i % ROW
@@ -102,8 +120,8 @@ export async function weakOf(hand: Hand, signal?: AbortSignal): Promise<NonNulla
     for (let i = 0; i < all.length; i += ROW * 8) {
       signal?.throwIfAborted()
       const some = all.slice(i, i + ROW * 8), rows: Put[][] = []
-      // 표본이 여럿이면 쓸 때마다 다른 것이 나오므로 두 번 본다.
-      for (const seed of [1, 2]) for (let k = 0; k < some.length; k += ROW) rows.push(some.slice(k, k + ROW).map((char, n) => ({ char, ink: glyph(char, now, random(seed * 1000 + i + k + n))!.ink })))
+      // 표본이 여럿이면 쓸 때마다 다른 것이 나오므로 세 번 본다.
+      for (const seed of [1, 2, 3]) for (let k = 0; k < some.length; k += ROW) rows.push(some.slice(k, k + ROW).map((char, n) => ({ char, ink: glyph(char, now, random(seed * 1000 + i + k + n))!.ink })))
       // 나눠 보내 그 사이에 필기를 읽을 수 있게 한다.
       const found = await check(rows)
       if (!found) return {}

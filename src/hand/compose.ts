@@ -17,6 +17,8 @@ export type Random = () => number
 export const partKey = ({ jamo, slot, half }: Pick<Part, 'jamo' | 'slot' | 'half'>) => `${jamo}:${slot}${half ? '/' : ''}`
 
 const CONSONANT: Slot[] = ['side', 'corner', 'top', 'final']
+/** 배운 적 없는 자리에는 같은 자모의 다른 자리 표본을 빌려 쓴다. 이 표본이 쓰일 수 있는 자리인지. */
+export const lends = (key: string, part: Part) => key.startsWith(part.jamo + ':') && (!CONSONANT.includes(part.slot) ? partKey(part).replace('/', '') === key.replace('/', '') : !bends(part.jamo) || drops(key.split(':')[1].replace('/', '') as Slot) === drops(part.slot))
 /** ㄱ과 ㅋ은 모음 옆과 위에서 모양이 달라 서로 빌리지 않는다. */
 const bends = (jamo: string) => jamo === 'ㄱ' || jamo === 'ㅋ'
 

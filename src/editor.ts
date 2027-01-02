@@ -933,6 +933,9 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     undo.splice(at, 1)
     apply({ add: [], remove: [ink] })
     showHistory()
+  }, (inks) => {
+    const gone = inks.filter((ink) => items.get(ink.page)?.includes(ink))
+    if (gone.length) commit({ add: [], remove: gone })
   })
 
   const resize = new ResizeObserver(() => {

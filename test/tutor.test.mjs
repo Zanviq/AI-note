@@ -14,7 +14,8 @@ function desk() {
   const taps = createTaps({
     allow: ({ x }) => x < 110,
     aim: (spot, first, loose) => !loose || (spot.x <= 100 && first.x <= 100),
-    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, retract: (ink) => log.saved.splice(log.saved.indexOf(ink), 1), cancel: () => { log.canceled++ },
+    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, retract: (ink) => log.saved.splice(log.saved.indexOf(ink), 1),
+    sweep: (inks) => { for (const ink of inks) log.saved.splice(log.saved.indexOf(ink), 1) }, cancel: () => { log.canceled++ },
   })
   let now = 1000
   return {
@@ -61,6 +62,26 @@ test('첫 점을 남긴 뒤라도 곧 같은 글을 또 누르면 그 점을 지
   assert.deepEqual(await slow(1200), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 너무 늦으면 따로 찍은 점
   assert.deepEqual(await slow(700, 50, 12), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 떨어진 점은 쌍점
   assert.deepEqual(await slow(700, 105), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 글 옆
+})
+
+test('질문이 열리면 바로 앞서 빗나간 점도 지우고, 글씨의 점은 남긴다', async () => {
+  const d = desk()
+  d.touch(105, 50, 'a'); d.rest(150); d.touch(105, 68, 'b') // 글 옆을 벌어지게 눌러 빗나갔다
+  await pause(420)
+  d.rest(900); d.touch(60, 50, 'c'); d.rest(120); d.touch(60, 50, 'd')
+  assert.deepEqual(d.log, { saved: [], asked: 1, canceled: 0 })
+
+  const mark = desk() // 물음표의 점을 찍고 곧바로 물었다
+  mark.touch(90, 50, 'stroke', { travel: 40 }); mark.rest(600); mark.touch(90, 70, 'dot')
+  await pause(420)
+  mark.rest(600); mark.touch(50, 50, 'c'); mark.rest(120); mark.touch(50, 50, 'd')
+  assert.deepEqual(mark.log, { saved: ['stroke', 'dot'], asked: 1, canceled: 0 })
+
+  const old = desk() // 오래전에 찍은 점
+  old.touch(60, 70, 'dot')
+  await pause(420)
+  old.rest(6000); old.touch(50, 50, 'c'); old.rest(120); old.touch(50, 50, 'd')
+  assert.deepEqual(old.log, { saved: ['dot'], asked: 1, canceled: 0 })
 })
 
 test('점 하나, 빈 곳의 점, 글 옆의 쌍점은 그대로 남는다', async () => {

@@ -40,7 +40,7 @@ const HINT_MS = 4000
 const FLAT = 16
 
 /** 편집기가 한 번 부른다. Ink는 아직 글씨인지 톡톡인지 모르는 점이다. 지금 답할 수 없으면 그 까닭이 말풍선에 나온다. */
-export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { taps: Taps<Ink>; pen: (type: string) => void; hint: (text?: string) => void; askAt: (loop: Spot[], pageId: string) => void; close: () => void } {
+export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void, retract: (ink: Ink) => void): { taps: Taps<Ink>; pen: (type: string) => void; hint: (text?: string) => void; askAt: (loop: Spot[], pageId: string) => void; close: () => void } {
   desk = next
   let found: Pick<Ask, 'region' | 'at'> | null = null
   let pen = false
@@ -56,7 +56,7 @@ export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { t
   }
 
   const taps = createTaps<Ink>({
-    commit,
+    commit, retract,
     cancel: () => tutor.close(),
     allow(spot) {
       const on = spotOn(spot)

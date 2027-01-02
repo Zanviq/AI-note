@@ -233,7 +233,7 @@ test('수식 명령은 읽을 글자로 세지 않고, 긴 줄은 더 오래 보
   assert.ok(lookingTime({ w: 90, h: 28 }) < 800)
 })
 
-test('여백 글은 길어도 4초 남짓에 다 쓴다', () => {
+test('여백 글은 길어도 5초 남짓에 다 쓴다', () => {
   assert.ok(writingTime('힘') >= 900)
-  assert.ok(writingTime('가'.repeat(300)) <= 4200)
+  assert.ok(writingTime('가'.repeat(300)) <= 5200)
 })

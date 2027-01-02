@@ -87,5 +87,5 @@ export function markStrokes(style: MarkStyle, box: Box, page: { id: string; h: n
 /** 획을 긋는 데 걸릴 시간. 멀어도 답답하지 않고 짧아도 눈에 보이게 한다. */
 export const inkTime = (strokes: Stroke[]) => {
   const length = strokes.reduce((sum, s) => sum + s.points.reduce((d, p, i) => d + (i ? Math.hypot(p[0] - s.points[i - 1][0], p[1] - s.points[i - 1][1]) : 0), 0), 0)
-  return Math.max(260, Math.min(900, 180 + length * 0.55))
+  return Math.max(380, Math.min(1400, 280 + length * 0.9))
 }

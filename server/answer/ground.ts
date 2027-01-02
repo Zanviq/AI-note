@@ -67,16 +67,20 @@ export function locate(claimed: Block | undefined, quote: string, lines: Block[]
   if (claimed) {
     const direct = inside(claimed)
     if (direct) return [direct]
-    // 여러 줄에 걸친 문장
-    const from = lines.indexOf(claimed)
-    let joined = ''
-    const run: Block[] = []
-    for (const block of lines.slice(from, from + 4)) {
-      if (from < 0 || block.pageId !== claimed.pageId || block.noteId !== claimed.noteId) break
-      joined += squash(block.text).plain
-      run.push(block)
-      const start = joined.indexOf(want)
-      if (start >= 0 && start < squash(claimed.text).plain.length) return run.map((b) => ({ block: b, box: b.box }))
+    // 여러 줄에 걸친 문장. 모델이 가운데나 끝 줄의 번호를 댈 때도 있어 앞줄에서 시작하는 것도 본다.
+    const at = lines.indexOf(claimed)
+    for (let from = at; at >= 0 && from >= Math.max(0, at - 2); from--) {
+      let joined = ''
+      const run: Block[] = []
+      for (const block of lines.slice(from, from + 4)) {
+        if (block.pageId !== claimed.pageId || block.noteId !== claimed.noteId) break
+        joined += squash(block.text).plain
+        run.push(block)
+        const start = joined.indexOf(want)
+        if (start < 0) continue
+        if (start < squash(run[0].text).plain.length && run.includes(claimed)) return run.map((b) => ({ block: b, box: b.box }))
+        break
+      }
     }
     if (want.length >= 4 && alike(want, squash(claimed.text).plain) >= 0.8) return [{ block: claimed, box: claimed.box }]
   }

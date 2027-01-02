@@ -235,7 +235,8 @@ function createEngine(ctx: Ctx) {
       // 낱말을 눌렀으면 그 줄에 뜻이 적혀 있을 수 있다. 그 밖에는 짚은 글 자체가 근거가 되지 않는다.
       const lines = [...(word ? target : []), ...view.lines.values()]
       names = new Map([...view.lines].map(([name, block]) => [block, name]))
-      rated = rate(context, view, signal)
+      // 줄 전체로 물으면 그 낱말의 뜻이 적힌 줄이 질문과 상관없다고 나온다.
+      rated = rate(word ? `"${word}"의 뜻이 뭐야? 또는 이 줄이 무슨 말이야? 줄: ${context}` : context, view, signal)
       const clean = cleaner(view, pages, asked)
       /** 자료에 있고 없음은 정해진 말로 알리므로, 모델이 그것을 말한 문장은 뺀다. */
       const plain = (text: unknown) => (outcome.found === 'no' || lacks
@@ -259,7 +260,7 @@ function createEngine(ctx: Ctx) {
           outcome.topic = typeof line.topic === 'string' ? line.topic.slice(0, 60) : ''
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
           if (outcome.found === 'partial') {
-            lacks = line.lacks === '까닭' ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
+            lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
           }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
           if (outcome.found === 'no') yield say('내 자료에는 이 내용이 없어요.')
@@ -303,8 +304,9 @@ function createEngine(ctx: Ctx) {
       take(more.search.length ? search(more.search, { near: noteId, limit: PASSAGES }) : [], limit)
     }
 
-    if (!marks && planned && !word && outcome.found !== 'no') {
+    if (!marks && planned && !(word && outcome.dropped.length) && outcome.found !== 'no') {
       // 근거를 짚지 않았거나 모두 걸러진 것. 가장 알맞다고 나온 줄이 뚜렷할 때만 대신 짚는다.
+      // 낱말을 눌렀는데 걸러진 것이 있으면 비슷한 옆 줄을 짚기 쉬우므로 그만둔다.
       const scores = await within(1200, rated)
       const [best] = [...names].filter(([block]) => !target.includes(block) && block.role !== 'question')
         .map(([block, name]) => ({ block, score: scores?.[name]?.noul ?? 0 })).sort((a, b) => b.score - a.score)

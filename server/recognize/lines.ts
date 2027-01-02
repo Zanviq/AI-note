@@ -44,23 +44,33 @@ function isMark(s: Shape, all: Shape[], em: number) {
     return near((o) => o.cx > s.x0 && o.cx < s.x1 && o.cy > s.y0 && o.cy < s.y1 && Math.max(o.w, o.h) < big * 0.8) >= 2
   }
   if (s.w > em * 1.6 && s.h < Math.max(em * 0.45, s.w * 0.12)) {
-    // 분수의 가로선은 아래에도 글자가 바짝 붙어 있다.
-    const above = near((o) => overlap(o.x0, o.x1, s.x0, s.x1) > 0 && o.cy < s.cy && s.cy - o.y1 < em * 0.9)
-    const below = near((o) => overlap(o.x0, o.x1, s.x0, s.x1) > 0 && o.cy > s.cy && o.y0 - s.cy < em * 0.45)
-    return !(above && below && s.w < em * 9)
+    return !(s.w < em * 9 && (isBar(s, all, all, em) || isWrittenBar(s, all, em)))
   }
   return big > em * 3.2
 }
 
+/** 바로 앞 획은 선 위에, 바로 다음 획은 선 아래에 썼고 둘 다 선 안에 들어오면 분자, 가로선, 분모 차례로 쓴 것이다. */
+function isWrittenBar(s: Shape, all: Shape[], em: number) {
+  let before: Shape | undefined, after: Shape | undefined
+  for (const o of all) {
+    if (o.ink.at < s.ink.at && (!before || o.ink.at > before.ink.at)) before = o
+    if (o.ink.at > s.ink.at && (!after || o.ink.at < after.ink.at)) after = o
+  }
+  const inside = (o?: Shape) => !!o && o.cx > s.x0 && o.cx < s.x1
+  return inside(before) && inside(after) && before!.cy < s.cy && s.cy - before!.y1 < em * 0.9 && after!.cy > s.cy && after!.y0 - s.cy < em * 0.6
+}
+
 /** 가로선의 위와 아래에 바짝 붙은 글이 모두 그 선 안에 들어오면 분수다. 낱말에 그은 밑줄은 위의 글이 선 밖으로 이어진다. */
-const isFraction = (upper: Shape[], lower: Shape[], em: number) => [...upper, ...lower].some((bar) => {
+const isFraction = (upper: Shape[], lower: Shape[], em: number) => [...upper, ...lower].some((bar) => isBar(bar, upper, lower, em))
+
+function isBar(bar: Shape, upper: Shape[], lower: Shape[], em: number) {
   if (bar.w < em * 0.6 || bar.h > bar.w * 0.2) return false
   const beside = (part: Shape[], near: (o: Shape) => boolean) => {
     const row = part.filter((o) => o !== bar && near(o) && overlap(o.x0, o.x1, bar.x0 - em, bar.x1 + em) > 0)
     return row.some((o) => overlap(o.x0, o.x1, bar.x0, bar.x1) > 0) && row.every((o) => o.cx > bar.x0 - em * 0.2 && o.cx < bar.x1 + em * 0.2)
   }
   return beside(upper, (o) => o.y1 <= bar.cy + em * 0.1 && bar.cy - o.y1 < em * 0.5) && beside(lower, (o) => o.y0 >= bar.cy - em * 0.1 && o.y0 - bar.cy < em * 0.5)
-})
+}
 
 export function groupLines(strokes: Ink[]): Sorted {
   const first = groupWith(strokes)

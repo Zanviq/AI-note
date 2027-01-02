@@ -1,12 +1,7 @@
 import type { Stroke } from '../ink.ts'
 import { TUTOR_INK } from '../tutor/marks.ts'
 import { useHand } from '../tutor/index.ts'
-import { loadHand, mark, measure, write, type Hand, type Inked } from './index.ts'
-
-/** 자모를 이만큼은 배워야 학생의 글씨로 보인다. 잘못 읽히는 표본을 뺀 수라, 첫 문장 하나면 넘게 낮게 둔다. */
-const ENOUGH = 6
-
-const knows = (hand: Hand) => Object.keys(hand.parts).length >= ENOUGH
+import { knows, loadHand, mark, measure, write, type Hand, type Inked } from './index.ts'
 
 const strokes = (ink: Inked[]): Stroke[] => ink.map((i) => i.stroke)
 

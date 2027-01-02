@@ -186,6 +186,12 @@ export function mathNodes(latex: string, write: Write, missing: Set<string>): No
       return root(group(), row(index))
     }
     if (/^(bar|overline|vec|overrightarrow|hat|widehat|tilde|widetilde|dot|ddot|underline)$/.test(name)) return over(group(), name)
+    if (/^x(long)?(right|left)arrow$/.test(name)) {
+      const label = shift(group(), 0, 0, 0.6), w = Math.max(70, label.w + 30), tip = name.includes('right') ? w : 0, back = tip ? -12 : 12
+      const head: Dot[] = [[tip + back, AXIS - 10, -1, 0], [tip, AXIS, -1, 0], [tip + back, AXIS + 10, -1, 0]]
+      const over = shift(label, (w - label.w) / 2, AXIS - 16 - label.bottom)
+      return { ink: [line(0, AXIS, w, AXIS), head, ...over.ink], w, top: Math.min(AXIS - 12, over.top), bottom: AXIS + 12, kind: 'op' }
+    }
     if (name === 'left') {
       const open = delimiter()
       let list: Atom[] = []

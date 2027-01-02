@@ -219,6 +219,7 @@ function createEngine(ctx: Ctx) {
     let planned = false
     let open = keyOf(ask.region) // 지금 펼쳐 둔 쪽
     let marks = 0
+    let lacks = '' // 자료에 일부만 있을 때 알릴 말. 모델에게 맡기면 있고 없음이 뒤집힐 때가 있다
 
     const say = (text: string, refs?: Region[]): Step => { said.push(text); return { do: 'say', text, where, ...(refs && { refs }) } }
 
@@ -236,6 +237,9 @@ function createEngine(ctx: Ctx) {
       names = new Map([...view.lines].map(([name, block]) => [block, name]))
       rated = rate(context, view, signal)
       const clean = cleaner(view, pages, asked)
+      /** 자료에 있고 없음은 정해진 말로 알리므로, 모델이 그것을 말한 문장은 뺀다. */
+      const plain = (text: unknown) => (outcome.found === 'no' || lacks
+        ? clean(text).replace(/[^.!?]*(자료|교재|교과서|학습지|노트|필기)(에|엔|에는|에서|에서는|에도)\s[^.!?]*(없|않|있|나와|나오|적혀)[^\s.!?]*([.!?]\s*|$)/g, '').trim() : clean(text))
 
       let more: { search: string[]; open: PageInfo[] } | undefined
       const reply = ctx.gemini.stream({
@@ -254,6 +258,9 @@ function createEngine(ctx: Ctx) {
           outcome.intent = typeof line.intent === 'string' ? line.intent : 'answer'
           outcome.topic = typeof line.topic === 'string' ? line.topic.slice(0, 60) : ''
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
+          if (outcome.found === 'partial') {
+            lacks = line.lacks === '까닭' ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
+          }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
           if (outcome.found === 'no') yield say('내 자료에는 이 내용이 없어요.')
           if (line.intent || line.found) continue
@@ -273,7 +280,7 @@ function createEngine(ctx: Ctx) {
           const regions = spots.map(({ block, box }): Region => ({ noteId: block.noteId, pageId: block.pageId, box }))
           if (keyOf(at) !== open) yield { do: 'go', ...regions[0] }
           open = keyOf(at)
-          const text = clean(line.say)
+          const text = marks || !lacks ? plain(line.say) : lacks
           if (text && !repeats(text, said)) yield say(text, regions)
           const wanted = (STYLES.includes(line.style as string) ? line.style : 'underline') as MarkStyle
           // 구절은 학생이 중요한 곳에, 낱말은 용어에 쓰는 방식으로 긋는다.
@@ -282,12 +289,10 @@ function createEngine(ctx: Ctx) {
           outcome.confidence = marks ? Math.min(outcome.confidence, score) : score
           marks++
         } else if (typeof line.add === 'string') {
-          const text = clean(line.add)
+          const text = plain(line.add)
           if (text && adds.length < 3) adds.push({ text, ...(typeof line.latex === 'string' && { latex: line.latex }) })
         } else {
-          let text = clean(line.say)
-          // 이미 자료에 없다고 말했으므로 되풀이하는 문장은 뺀다.
-          if (outcome.found === 'no') text = text.replace(/[^.!?]*(자료|교재|노트|필기)[^.!?]*(없|않)[^.!?]*[.!?]\s*/g, '').trim()
+          const text = plain(line.say)
           if (text) yield say(text)
         }
       }
@@ -298,7 +303,7 @@ function createEngine(ctx: Ctx) {
       take(more.search.length ? search(more.search, { near: noteId, limit: PASSAGES }) : [], limit)
     }
 
-    if (!marks && planned && outcome.found !== 'no') {
+    if (!marks && planned && !word && outcome.found !== 'no') {
       // 근거를 짚지 않았거나 모두 걸러진 것. 가장 알맞다고 나온 줄이 뚜렷할 때만 대신 짚는다.
       const scores = await within(1200, rated)
       const [best] = [...names].filter(([block]) => !target.includes(block) && block.role !== 'question')
@@ -312,7 +317,10 @@ function createEngine(ctx: Ctx) {
         outcome.confidence = best.score
       } else if (outcome.found === 'yes') outcome.found = 'partial'
     }
-    if (!said.length) {
+    if (word && !marks && outcome.found === 'yes') outcome.found = 'partial'
+    if (lacks && !marks && said.length) yield say('자료에서 확실한 근거는 찾지 못했어요.')
+    if (!said.length && marks) yield say('여기에 적혀 있어요.')
+    if (!said.length && !adds.length) {
       outcome.found = outcome.dropped.length ? 'no' : 'failed'
       yield say(outcome.dropped.length ? '자료에서 확실한 근거를 찾지 못했어요.' : '답을 만들지 못했어요. 다시 눌러 주세요.')
     }

@@ -49,8 +49,8 @@ export type Content = { role: 'user' | 'model'; parts: Part[] }
 export type Prompt = {
   /** 무엇에 쓰는 호출인지. 기록과 가짜 응답을 찾는 이름이다. 예: 'answer.plan' */
   use: string
-  /** fast: 빠르고 싼 것, smart: 판단이 필요한 것. 기본은 fast */
-  model?: 'fast' | 'smart'
+  /** fast: 빠르고 싼 것, smart: 판단이 필요한 것, tutor: 학생이 기다리는 답변(평가 모음으로 고른 것). 기본은 fast */
+  model?: 'fast' | 'smart' | 'tutor'
   system?: string
   /** 글 하나, 조각들, 또는 주고받은 대화 전체 */
   input: string | Part[] | Content[]
@@ -76,6 +76,7 @@ export function createGemini(db: DatabaseSync, { key, fakes, fetch: send = fetch
   const models = {
     fast: process.env.GEMINI_FAST || 'gemini-3.5-flash-lite',
     smart: process.env.GEMINI_SMART || 'gemini-3.8-flash',
+    tutor: process.env.GEMINI_TUTOR || 'gemini-3.6-flash',
     embed: process.env.GEMINI_EMBED || 'gemini-embedding-2',
   }
   let badKey = false

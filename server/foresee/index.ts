@@ -78,7 +78,7 @@ const log = ({ db }: Ctx, event: string, why: Why) => { db.prepare('INSERT INTO 
 const preparedToday = ({ db }: Ctx) =>
   (db.prepare(`SELECT count(*) AS n FROM foresee_log WHERE event = 'run' AND at >= ?`).get(new Date().setHours(0, 0, 0, 0)) as { n: number }).n
 const rowsOf = ({ db }: Ctx, noteId: string, pageId?: string) =>
-  db.prepare('SELECT * FROM foresee_answers WHERE noteId = ?1 AND (?2 IS NULL OR pageId = ?2)').all(noteId, pageId ?? null) as unknown as Row[]
+  db.prepare('SELECT * FROM foresee_answers WHERE noteId = ? AND pageId = coalesce(?, pageId)').all(noteId, pageId ?? null) as unknown as Row[]
 const drop = ({ db }: Ctx, id: string) => { db.prepare('DELETE FROM foresee_answers WHERE id = ?').run(id) }
 /** 휴지통에 있거나 지운 노트면 빈 목록 */
 function pagesOf({ db }: Ctx, noteId: string): string[] {

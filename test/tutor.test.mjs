@@ -239,6 +239,17 @@ test('대본은 오는 대로 내주고, 끝 표시 없이 멈추면 끊긴 것�
   assert.equal(ok.failed, '')
 })
 
+test('자료를 찾지 않고 답했을 때만 찾아보기를 권한다', async () => {
+  const offerOf = async (done) => {
+    const feed = createFeed((async function* () { yield { do: 'say', text: '안녕!', where: 'bubble' }; yield done })(), { step() {}, end() {} })
+    await feed.at(1)
+    return [feed.offer, feed.failed]
+  }
+  assert.deepEqual(await offerOf({ do: 'done', prepared: false, offer: 'find' }), ['find', ''])
+  assert.deepEqual(await offerOf({ do: 'done', prepared: false }), [undefined, ''])
+  assert.deepEqual(await offerOf({ do: 'done', prepared: false, offer: '<b>' }), [undefined, ''])
+})
+
 test('시계는 멈추고, 건너뛰고, 한 번에 끝낸다', async () => {
   const clock = createClock()
   let k = 0, done = false

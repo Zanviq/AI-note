@@ -3,12 +3,14 @@ import type { Box } from '../../src/ink.ts'
 import type { Area, Ctx } from '../area.ts'
 import { history as talks } from '../ask.ts'
 import { AiError, background, type Part } from '../gemini.ts'
+import { readNow } from '../recognize/index.ts'
 import { habits } from '../style/index.ts'
 import { findSpace, locate } from './ground.ts'
 import { createHistory } from './history.ts'
 import { createLibrary, type PageInfo } from './library.ts'
 import { HINT, SYSTEM, sheet, type Sheet } from './prompt.ts'
 import { createSearch, split, type Passage } from './search.ts'
+import { createVectors } from './vectors.ts'
 
 /** 답을 마친 뒤의 정리. 제너레이터의 return 값이다. */
 export type Outcome = {
@@ -29,7 +31,8 @@ export type Outcome = {
 const SEARCHES = 1        // 처음 말고 더 찾는 횟수
 const PASSAGES = 8
 const SKIM_CHARS = 24_000 // 한 번에 훑는 글자 수
-const SKIM_MAX = 250      // 한 번에 훑는 묶음 수
+const SKIM_MAX = 120      // 한 번에 훑는 묶음 수
+const CLOSE = 40          // 뜻이 가까운 것 가운데 훑는 수
 const CONTENTS = 60
 const DECISION = 'gemini-decision-2'
 const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
@@ -84,6 +87,8 @@ function createEngine(ctx: Ctx) {
   const library = createLibrary(ctx.db)
   const { search, all: passagesOf } = createSearch(library)
   const history = createHistory(ctx.db)
+  const vectors = createVectors(ctx.db)
+  const later = (noteId: string) => ctx.jobs.add('answer.index', noteId, { noteId }, { delay: 5000, noteId })
 
   /** 질문마다 '그렇다'일 확률. 글을 쓰지 않는 결정 모델이라 수백 개를 물어도 0.15초쯤이다. */
   async function decide(use: string, input: string, questions: Record<string, string>, signal: AbortSignal) {
@@ -95,12 +100,16 @@ function createEngine(ctx: Ctx) {
   }
 
   /**
-   * 말이 달라도 뜻이 맞는 묶음을 고른다. 모든 묶음의 앞부분을 결정 모델에게 한 번에 묻는다.
-   * 자료가 아주 많으면 질문한 노트와 낱말이 걸린 것, 최근에 고친 노트부터 본다.
+   * 말이 달라도 뜻이 맞는 묶음을 고른다. 벡터가 가까운 것, 낱말이 걸린 것, 질문한 노트, 최근에 고친 노트 순서로
+   * 앞부분을 모아 결정 모델에게 한 번에 묻는다.
    */
   async function skim(question: string, near: string, first: Passage[], signal: AbortSignal): Promise<Passage[]> {
-    const known = new Set(first.map((passage) => passage.blocks[0].id))
-    const all = [...first, ...passagesOf(near).filter((passage) => !known.has(passage.blocks[0].id))].slice(0, SKIM_MAX)
+    const every = passagesOf(near)
+    for (const noteId of vectors.missing(every)) later(noteId)
+    // 다 훑을 수 있을 만큼 적으면 벡터를 기다리지 않는다.
+    const [query] = (every.length > SKIM_MAX && await within(1200, ctx.gemini.embed([question.slice(0, 2000)], 'query', signal))) || []
+    const close = query ? vectors.nearest(query, every, CLOSE) : []
+    const all = [...new Map([...close, ...first, ...every].map((passage) => [passage.blocks[0].id, passage])).values()].slice(0, query ? CLOSE * 1.5 : SKIM_MAX)
     if (!all.length) return []
     const room = Math.max(60, Math.floor(SKIM_CHARS / all.length))
     const input = `[학생의 질문]\n${question}\n\n[자료]\n${all.map(({ page, blocks }, i) =>
@@ -108,7 +117,8 @@ function createEngine(ctx: Ctx) {
     const scores = await within(1500, decide('answer.skim', input, Object.fromEntries(all.map((_, i) =>
       [`s${i}`, `#${i}가 질문의 답에 직접 쓰이는가?`])), signal))
     return all.map((passage, i) => ({ passage, score: scores?.[`s${i}`]?.noul ?? 0 }))
-      .filter(({ score }) => score >= 0.3).sort((a, b) => b.score - a.score).slice(0, 6).map(({ passage }) => passage)
+      .filter(({ passage, score }) => score >= 0.3 || (!scores && close.slice(0, 4).includes(passage)))
+      .sort((a, b) => b.score - a.score).slice(0, 6).map(({ passage }) => passage)
   }
 
   /** 보여 준 줄 하나하나가 이 질문에서 짚을 만한 줄인지 확률로 받아 둔다. 답을 쓰는 동안 함께 돈다. */
@@ -125,17 +135,28 @@ function createEngine(ctx: Ctx) {
 
     const pages = library.pages()
     const asked = pages.find((p) => p.noteId === noteId && p.pageId === pageId)
-    const own = library.blocks(noteId, pageId)
     const ids = new Set(ask.blockIds)
-    let target = own.filter((b) => ids.has(b.id))
-    if (!target.length) target = own.filter((b) => overlaps(b.box, box))
+    let own: Block[] = []
+    let target: Block[] = []
+    const look = () => {
+      own = library.blocks(noteId, pageId)
+      target = own.filter((b) => ids.has(b.id))
+      if (!target.length) target = own.filter((b) => overlaps(b.box, box))
+    }
+    look()
+    yield { do: 'status', text: '노트를 살펴보고 있어요' }
+    if (!target.length && !ask.text?.trim()) {
+      // 방금 쓴 글
+      await readNow(ctx, { noteId, pageId })
+      signal.throwIfAborted()
+      look()
+    }
     const typed = ask.text?.trim() ?? ''
     const picked = target.map((b) => b.text).join(' ')
     if (!asked || (!typed && !picked)) {
       yield { do: 'say', text: '아직 이 글을 읽지 못했어요. 잠시 뒤에 다시 눌러 주세요.', where: 'bubble' }
       return outcome
     }
-    yield { do: 'status', text: '노트를 살펴보고 있어요' }
 
     const question = outcome.question = typed && picked && !picked.includes(typed) ? `${typed} (짚은 글: ${picked})` : typed || picked
     // 물음이나 풀이는 줄 전체를 묻는 것으로 본다. 그 밖의 줄에서는 어느 낱말을 눌렀는지도 알린다.
@@ -163,15 +184,21 @@ function createEngine(ctx: Ctx) {
     take(byMeaning, PASSAGES)
     take(byWords, PASSAGES)
 
-    const titles = new Map<string, { page: PageInfo; heading: string }>()
+    const titles = new Map<string, { page: PageInfo; heads: string[] }>()
+    const heads = new Map<string, number>()
     for (const { page, blocks } of passagesOf(noteId)) {
       const key = keyOf(page)
       if (key === keyOf(asked) || (titles.size >= CONTENTS && !titles.has(key))) continue
+      const head = blocks[0].text
+      const id = `${page.noteId}/${head}`
+      heads.set(id, (heads.get(id) ?? 0) + 1)
       const old = titles.get(key)
-      if (!old) titles.set(key, { page, heading: blocks[0].text })
-      else if (blocks[0].role === 'heading') old.heading += `, ${blocks[0].text}`
+      if (!old) titles.set(key, { page, heads: [head] })
+      else if (blocks[0].role === 'heading') old.heads.push(head)
     }
-    const contents = [...titles.values()]
+    // 쪽마다 되풀이되는 머리글은 목차에서 뺀다.
+    const contents = [...titles.values()].map(({ page, heads: all }) =>
+      ({ page, heading: all.filter((head) => heads.get(`${page.noteId}/${head}`)! < 4).join(', ') || all[0] }))
 
     const hard = stuck || target.some((b) => b.role === 'question' && /[=^∫√²³]|구하|미분|적분|계산|증명/.test(b.text)) || /증명|풀어|계산/.test(question)
     const reads = new Map([[keyOf(ask.region), { noteId, pageId }]])
@@ -247,7 +274,9 @@ function createEngine(ctx: Ctx) {
           const text = clean(line.add)
           if (text && adds.length < 3) adds.push({ text, ...(typeof line.latex === 'string' && { latex: line.latex }) })
         } else {
-          const text = clean(line.say)
+          let text = clean(line.say)
+          // 이미 자료에 없다고 말했으므로 되풀이하는 문장은 뺀다.
+          if (outcome.found === 'no') text = text.replace(/[^.!?]*(자료|교재|노트|필기)[^.!?]*(없|않)[^.!?]*[.!?]\s*/g, '').trim()
           if (text) yield say(text)
         }
       }
@@ -297,7 +326,9 @@ function createEngine(ctx: Ctx) {
     if (found === 'failed') return
     history.add({ id: ask.id, at: Date.now(), noteId: ask.region.noteId, pageId: ask.region.pageId, question: question.slice(0, 1000), answer: answer.slice(0, 4000), topic, intent, found })
   }
-  return { answer, keep }
+  const index = (noteId: string, signal: AbortSignal) =>
+    vectors.update(ctx, noteId, passagesOf(noteId).filter((passage) => passage.page.noteId === noteId), signal)
+  return { answer, keep, later, index }
 }
 
 /** 말에 섞인 줄 번호를 쪽 이름으로 바꾸고, 모델이 지어낸 쪽 번호는 지운다. */
@@ -331,4 +362,7 @@ export const answer = (ctx: Ctx, ask: Ask, signal: AbortSignal) => engine(ctx).a
 /** 미리 만들어 둔 답을 학생이 열었을 때 부른다. 다음 답이 "전에도 물은 것"을 알게 된다. */
 export const remember = (ctx: Ctx, ask: Ask, outcome: Outcome) => engine(ctx).keep(ask, outcome)
 
-export const answerArea: Area = {}
+export const answerArea: Area = {
+  jobs: { 'answer.index': { ai: true, run: ({ noteId }, ctx, signal) => engine(ctx).index(noteId, signal) } },
+  on: { read: ({ noteId }, ctx) => engine(ctx).later(noteId) },
+}

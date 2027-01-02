@@ -16,7 +16,7 @@ import { createApi } from '../server.ts'
 const { lines, fill } = corpus()
 
 /** replies: 모델이 차례로 낼 답. 줄은 객체로 적고, {L:경로}는 프롬프트에 나온 그 줄의 번호로 바뀐다. */
-function start(t, replies, { rate = () => 0.9 } = {}) {
+function start(t, replies, { rate = () => 0.9, skim = () => 0 } = {}) {
   const prompts = []
   const api = createApi(mkdtempSync(join(tmpdir(), 'ai-note-')), { gemini: { fakes: {
     answer: ({ input }) => {
@@ -25,7 +25,11 @@ function start(t, replies, { rate = () => 0.9 } = {}) {
       const text = typeof reply === 'string' ? reply : reply.map((line) => JSON.stringify(line)).join('\n')
       return text.replace(/<<(.+?)>>/g, (_, words) => input.split('\n').find((l) => /^L\d+/.test(l) && l.includes(words))?.match(/^L\d+/)[0] ?? 'L999')
     },
-    'answer.skim': () => ({}),
+    'answer.skim': ({ input }) => {
+      const body = JSON.parse(input)
+      const lines = body.input.split('\n').filter((l) => /^#\d+/.test(l))
+      return { answers: Object.fromEntries(lines.map((l, i) => [`s${i}`, { noul: skim(l) }])) }
+    },
     'answer.rate': ({ input }) => {
       const body = JSON.parse(input)
       const text = Object.fromEntries(body.input.split('\n').flatMap((l) => { const m = l.match(/^(L\d+): (.*)/); return m ? [[m[1], m[2]]] : [] }))
@@ -124,6 +128,31 @@ test('물은 것을 기억하고, 준비하는 중에는 남기지 않고, 노�
   assert.match(app.prompts.at(-1), /\[전에 물은 것\]/)
   app.ctx.db.prepare("DELETE FROM notes WHERE id = 'calc'").run()
   assert.equal(count(), 0)
+})
+
+test('자료가 많으면 벡터가 가까운 쪽을 골라 훑고, 글이 바뀌면 벡터도 맞춘다', async (t) => {
+  // 가짜 벡터는 같은 글자가 많을수록 가깝다. 낱말 찾기에는 걸리지 않게 한 글자씩 띄운다.
+  const app = start(t, [[plan, { say: '답' }]], { skim: (line) => (line.includes('ㅋ ㅌ ㅍ') ? 0.9 : 0), rate: () => 0 })
+  const pages = Array.from({ length: 200 }, (_, i) => ({ id: `p${i}`, h: 1414 }))
+  app.ctx.db.prepare("INSERT INTO notes (id, title, createdAt, updatedAt, pages) VALUES ('big', '큰 책', 0, 0, ?)").run(JSON.stringify(pages))
+  const line = (i, text) => ({ ...lines('phys/1/제1법칙')[0], id: `big-${i}`, noteId: 'big', pageId: `p${i}`, text, words: undefined })
+  pages.forEach((_, i) => saveBlocks(app.ctx.db, 'big', `p${i}`, 'pdf', [line(i, i === 199 ? 'ㅋ ㅌ ㅍ ㅎ ㅋ ㅌ ㅍ' : `관계없는 내용 ${i}`)]))
+  const index = async () => {
+    app.ctx.emit('read', { noteId: 'big', pageId: 'p0' })
+    await app.ctx.jobs.flush('answer.index', 'big')
+    return app.ctx.db.prepare("SELECT count(*) AS n FROM answer_vectors WHERE noteId = 'big'").get().n
+  }
+  assert.equal(await index(), 200)
+  await app.ask('phys/4', { text: 'ㅋㅌㅍㅎ' })
+  assert.match(app.prompts[0], /L\d+: ㅋ ㅌ ㅍ ㅎ/)
+  saveBlocks(app.ctx.db, 'big', 'p0', 'pdf', [])
+  assert.equal(await index(), 199)
+})
+
+test('없다고 말한 뒤에는 그 말을 되풀이하지 않는다', async (t) => {
+  const app = start(t, [[{ ...plan, found: 'no' }, { say: '제공된 자료에는 거중기가 나오지 않아요. 거중기예요.' }]])
+  const { steps } = await app.ask('hist/5/정약용이')
+  assert.deepEqual(steps.map((s) => s.text), ['내 자료에는 이 내용이 없어요.', '거중기예요.'])
 })
 
 test('아직 읽지 못한 글이면 모델을 부르지 않고 알린다', async (t) => {

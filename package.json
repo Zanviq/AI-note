@@ -6,6 +6,7 @@
     "dev": "vite --host",
     "build": "tsc && vite build",
     "start": "node server.ts",
+    "live": "node live.ts",
     "test": "node --test"
   },
   "dependencies": {

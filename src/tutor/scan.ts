@@ -123,7 +123,7 @@ export function freeSpot(scan: Scan, want: Box, near: Box, measure: (w: number, 
         // 설명하는 글 바로 아래에 왼쪽을 맞추면 가장 좋고, 옆 여백, 위의 차례다. 너무 좁게 여러 줄로 쓰지 않는다.
         const down = y >= near.y + near.h ? y - near.y - near.h : y + h <= near.y ? (near.y - y - h) * 1.3 + 30 : 0
         const aside = x >= near.x + near.w ? x - near.x - near.w + 15 : x + w <= near.x ? near.x - x - w + 15 : Math.abs(x - near.x)
-        const score = wanted ? 0 : 40 + Math.hypot(aside * 0.6, down) + (h / size) * 6
+        const score = wanted ? (h / size) * 10 : 40 + Math.hypot(aside * 0.6, down) + (h / size) * 6
         if (best && score >= best.score) continue
         if (inkIn(scan, { x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2 })) continue
         best = { box: { x, y, w, h }, size, score }

@@ -511,6 +511,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       clearTimeout(slowTimer)
       slow = false
       slowTimer = window.setTimeout(() => { slow = true; look() }, SLOW_MS)
+      setTimeout(() => { if (me === turn && now.feed.waiting) look() }, 120)
       const step = await now.feed.at(i)
       clearTimeout(slowTimer)
       if (me !== turn) return
@@ -583,9 +584,10 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (after.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return // 이어 묻기를 쓰는 중이다
     after.replaceChildren()
     if (state === 'playing') {
+      // 펜이 긋는 동안에는 그것이 설명이다. 할 말도 없이 빈 말풍선을 띄우지 않는다.
       const quiet = !talk!.parts.some((p) => box === side || p.stop === stop)
       if (quiet && clock.paused) after.append(Object.assign(document.createElement('p'), { className: 'think', textContent: '잠깐 멈췄어요' }))
-      else if (quiet || (talk!.feed.waiting && !clock.paused)) {
+      else if (talk!.feed.waiting && !clock.paused) {
         after.append(Object.assign(document.createElement('p'), { className: 'think', innerHTML: `<i></i><i></i><i></i><span>${esc(talk!.status || (slow ? '자료를 더 찾아보고 있어요' : ''))}</span>`, ariaLabel: '답을 찾는 중' }))
       }
       return
@@ -637,6 +639,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const box = sidebar ? side : bubble
     drawSaid(box, sidebar || !away)
     drawAfter(box)
+    bubble.classList.toggle('mute', !bubble.querySelector('.part:not([hidden]), .after > *'))
     if (sidebar && talk.state === 'playing') side.scrollTo({ top: side.scrollHeight, behavior: calm() ? 'auto' : 'smooth' })
     box.classList.toggle('held', clock.paused)
     drawTour()

@@ -59,6 +59,13 @@ test('밑줄, 동그라미, 형광펜은 글자에 섞지 않는다', () => {
   assert.equal(lines.length, sample.lines.length)
 })
 
+test('아랫줄이 바짝 붙어 있어도 낱말에 그은 밑줄은 글자에 섞지 않는다', () => {
+  const letter = (id, x, y, at) => pen(id, [[x, y], [x + 22, y], [x + 4, y + 26]], at)
+  const row = (name, y, at) => Array.from({ length: 12 }, (_, i) => letter(`${name}${i}`, 100 + i * 30, y, at + i))
+  const { lines, marks } = groupLines([...row('a', 100, 1), pen('under', [[190, 130], [312, 131]], 20), ...row('b', 138, 30)])
+  assert.deepEqual([lines.map((l) => l.strokes.length), marks.map((m) => m.id)], [[12, 12], ['under']])
+})
+
 test('분수는 한 줄로 읽는다', () => {
   const digit = (id, x, y, at) => pen(id, [[x, y], [x + 14, y], [x + 4, y + 26]], at)
   const { lines, marks } = groupLines([digit('a', 100, 100, 1), pen('bar', [[90, 134], [130, 134]], 2), digit('b', 101, 142, 3), digit('c', 150, 121, 4), digit('d', 172, 121, 5)])

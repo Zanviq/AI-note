@@ -19,7 +19,7 @@ GEMINI_API_KEY=…
 | 값 | 뜻 |
 |---|---|
 | `AI_BACKGROUND_USD_PER_DAY` | 뒤에서 미리 하는 일에 하루에 쓸 달러. 기본 1. 넘으면 다음 날까지 쉰다. 직접 물은 것은 막지 않는다 |
-| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-embedding-2` |
+| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_TUTOR`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`(답변), `gemini-embedding-2` |
 | `GEMINI_FAKE=1` | 밖으로 나가지 않고 가짜로 답한다. 진짜 노트에 가짜 내용이 남지 않게 `DATA_DIR`도 정해야 켜진다 |
 
 키가 없으면 필기앱은 그대로 동작하고, AI 작업은 대기열에서 기다린다. `GET /api/agent/status`에서 상태와 오늘 쓴 돈, 용도별 평균 시간을 본다.
@@ -59,6 +59,25 @@ export const recognizeArea: Area = {
 | `habits(ctx)` (`server/style`) | 그 학생이 강조하는 방식 |
 
 화면에서는 `src/agent.ts`의 `ask`, `agentStatus`, `agent`를 쓴다.
+
+## 답변(`server/answer`)
+
+```
+누른 글 ─ 낱말로 찾기(BM25, 메모리) ─▶ 뜻으로 훑기(결정 모델) ─▶ 답 쓰기(한 줄씩) ─ 근거 확인 ─▶ Step
+                                                              └ 모자라면 다른 말로 한 번 더 찾는다
+```
+
+- 모델은 좌표와 쪽 번호를 쓰지 않는다. 줄 번호와 그 줄의 글자를 그대로 옮겨 적고, 서버가 그 글자를 찾아 상자를 만든다(`ground.ts`). 글자가 자료에 없거나, 질문과 맞을 확률이 0.15보다 낮으면 짚지 않고 그곳을 가리키는 말도 버린다.
+- 줄마다의 확률은 답을 쓰는 동안 결정 모델이 함께 매기므로 기다리는 시간이 거의 늘지 않는다.
+- 자료에 없으면 첫 말로 밝히고 아무 곳도 짚지 않는다. 덧붙일 글은 블록과 획을 피한 빈자리에 `write`로 낸다.
+- `answer`의 return 값(`Outcome`)에 찾았는지, 본 쪽, 확신이 들어 있다. 미리 준비한 답을 학생이 열면 `remember`를 부른다.
+- 물은 것은 `answer_log`에 남아 여러 번 물은 개념과 비슷한 옛 질문을 다음 답에 알려 준다. 노트를 지우면 함께 지워진다.
+
+고칠 때는 평가 모음을 돌려 견준다. 자료 36쪽과 질문 58개는 직접 지은 것이고, 진짜 Gemini를 불러 요금이 든다(한 번에 0.4달러 안팎).
+
+```sh
+node --env-file=.env server/answer/eval/run.ts [찾을 글자] [--show] [--noise=<관계없는 글 폴더>]
+```
 
 ## 읽은 글(blocks)
 

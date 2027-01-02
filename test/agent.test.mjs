@@ -64,13 +64,13 @@ function network(...answers) {
 }
 
 test('질문하면 대본을 한 줄씩 보내고 기록한다', async (t) => {
-  const app = start(t, { gemini: { fakes: { answer: ({ input }) => `답: ${input}` } } })
+  const app = start(t, { gemini: { fakes: { answer: ({ input }) => JSON.stringify({ say: input.includes('관성이란?') ? '관성은 그대로 있으려는 성질이에요.' : '?' }) } } })
   await app.call('PUT', 'notes/n1', note)
   saveBlocks(app.db, 'n1', 'a', 'ink', [block('b1', '관성이란?')])
   const lines = await app.ask(question)
   assert.deepEqual(lines, [
-    { do: 'status', text: '생각하고 있어요' },
-    { do: 'say', where: 'bubble', text: '답: 관성이란?' },
+    { do: 'status', text: '노트를 살펴보고 있어요' },
+    { do: 'say', where: 'bubble', text: '관성은 그대로 있으려는 성질이에요.' },
     { do: 'done', prepared: false },
   ])
   const saved = app.db.prepare('SELECT * FROM answers').all()
@@ -98,6 +98,7 @@ test('화면이 끊으면 답 만들기를 멈추고 대기열을 푼다', async
     signal.addEventListener('abort', () => { stopped = true; fail(signal.reason) })
   }) }, areas: [{ jobs: { work: { run: async () => { ran.push(1) } } } }] })
   await app.call('PUT', 'notes/n1', note)
+  saveBlocks(app.db, 'n1', 'a', 'ink', [block('b1', '관성이란?')])
   const leave = new AbortController()
   const response = await app.send('POST', 'agent/ask', question, leave.signal)
   await response.body.getReader().read()

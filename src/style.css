@@ -207,6 +207,8 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .pen { flex: none; display: grid; place-items: center; width: 46px; height: 46px; }
 .pen[aria-pressed=true], .toolbar [data-tool][aria-pressed=true] { background: var(--soft); box-shadow: inset 0 0 0 2.5px var(--a); }
 .toolbar :focus-visible { outline-offset: -2px; }
+.foresee button { position: absolute; left: -14px; top: -22px; display: grid; place-items: center; width: 28px; height: 44px; }
+.foresee button::after { content: ''; width: 12px; height: 12px; border: 2px solid var(--a); border-radius: 50%; background: var(--b); animation: open .18s var(--ease); }
 .selection { position: absolute; display: flex; translate: -50%; padding: 5px; border-radius: 12px; background: var(--surface); box-shadow: var(--high); }
 .selection button { min-width: 62px; min-height: 44px; border-radius: 9px; font-weight: 600; }
 .selection button:active { background: var(--press); }

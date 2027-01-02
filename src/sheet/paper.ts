@@ -5,14 +5,13 @@ import { calm } from '../motion.ts'
 import { createClock, type Clock } from '../tutor/clock.ts'
 import type { Desk } from '../tutor/desk.ts'
 import { createLayer, type Drawn } from '../tutor/layer.ts'
-import { inkTime, markStrokes } from '../tutor/marks.ts'
+import { inkTime, markStrokes, pencil } from '../tutor/marks.ts'
 import { createScribe } from '../tutor/scribe.ts'
 import { icon } from '../icons.ts'
+import { token } from '../tokens.ts'
 import { esc, menu } from '../ui.ts'
 import { compose, findSaid, type Composed } from './compose.ts'
 
-/** 비서의 연필색. 학생의 먹과 갈린다(DESIGN.md의 --pencil). 형광펜은 회색 띠로 긋는다. */
-const PENCIL = '#62666d', INK = '#121315', BAND = '#c9ccd1'
 const TOP = 34, BETWEEN = 46, FOOT = 40
 /** 획에 적힌 시간(사람이 쓰는 빠르기)에서 얼마나 빨리 쓰는지. 한 조각은 길어도 이만큼(ms)만 걸린다. */
 const QUICK = 0.16, LONGEST = 9000
@@ -114,7 +113,7 @@ export function createPaper(sheet: Sheet, { deed, grown, save }: { deed(name: De
     own = false
     const hand = await myHand()
     if (me !== turn) return
-    const now = compose(piece, { hand, color: PENCIL, strong: INK, page: sheet.id }, bottom ? bottom + BETWEEN : TOP)
+    const now = compose(piece, { hand, color: pencil(), strong: token('--ink'), page: sheet.id }, bottom ? bottom + BETWEEN : TOP)
     made.set(at, now)
     sheet.pieces.push(piece)
     bottom = now.bottom
@@ -217,7 +216,7 @@ export function createPaper(sheet: Sheet, { deed, grown, save }: { deed(name: De
     async point(at: number, text: string, style: MarkStyle) {
       const box = findSaid(made.get(at)?.said ?? [], text, await myHand())
       if (!box) return
-      const strokes = markStrokes(style, box, page).map((stroke, i): Stroke => ({ ...stroke, color: stroke.tool === 'marker' ? BAND : PENCIL, id: `${sheet.id}-p${drawn.length}-${i}` }))
+      const strokes = markStrokes(style, box, page).map((stroke, i): Stroke => ({ ...stroke, id: `${sheet.id}-p${drawn.length}-${i}` }))
       rest = [...strokes]
       follow(strokes)
       await scribe.ink(desk, page, strokes, inkTime(strokes), false)

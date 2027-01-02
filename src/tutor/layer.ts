@@ -1,8 +1,8 @@
-import { PAGE_W, drawItem, type Item, type Spot } from '../ink.ts'
+import { LINE_HEIGHT, PAGE_W, drawItem, type Item, type Spot } from '../ink.ts'
 import { toScreen, type Desk } from './desk.ts'
 
 /** 비서가 그린 것 하나. 노트의 획과 따로 두고, 남기기를 눌러야 노트에 들어간다. */
-export type Drawn = { noteId: string; pageId: string; item: Item; dark: boolean; tex?: string; shown?: number }
+export type Drawn = { noteId: string; pageId: string; item: Item; dark: boolean; tex?: string; shown?: number; /** 글자 상자를 여기까지만 보인다 */ cut?: { row: number; w: number } }
 
 const PEN = `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><g stroke="#fff" stroke-width="3" paint-order="stroke"><path d="M3 61 9 42 45 6a7 7 0 0 1 10 0l3 3a7 7 0 0 1 0 10L22 55Z" fill="var(--a)"/></g><path d="m39 12 13 13 6-6a7 7 0 0 0 0-10l-3-3a7 7 0 0 0-10 0Z" fill="var(--b)"/><path d="M3 61 9 42l13 13Z" fill="#fff" stroke="var(--a)" stroke-width="2.5" stroke-linejoin="round"/><path d="m3 61 2.4-7.6L10.600 58.600Z" fill="var(--t)"/></svg>`
 
@@ -10,7 +10,7 @@ const PEN = `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
 export function createLayer(desk: Desk) {
   const el = document.createElement('div')
   el.className = 'tutor-layer'
-  el.innerHTML = `<canvas aria-hidden="true"></canvas><div class="tutor-pen" hidden>${PEN}</div>`
+  el.innerHTML = `<canvas aria-hidden="true"></canvas><div class="tutor-pen gone">${PEN}</div>`
   const canvas = el.querySelector('canvas')!
   const pen = el.querySelector<HTMLElement>('.tutor-pen')!
   const ctx = canvas.getContext('2d')!
@@ -21,8 +21,8 @@ export function createLayer(desk: Desk) {
   let blank = true
 
   function placePen() {
-    pen.hidden = !tip
-    if (!tip) return
+    pen.classList.toggle('gone', !tip)
+    if (!tip) return // 있던 자리에서 흐려진다
     const { x, y } = toScreen(desk, tip.pageId, tip.spot)
     pen.style.translate = `${x - 3}px ${y - 61}px`
     pen.classList.toggle('up', tip.up)
@@ -72,6 +72,13 @@ export function createLayer(desk: Desk) {
         ctx.beginPath()
         ctx.rect(0, 0, PAGE_W, page.h)
         ctx.clip()
+        if (d.cut && d.item.tool === 'text') {
+          const { x, y, size } = d.item, row = size * LINE_HEIGHT
+          ctx.beginPath()
+          ctx.rect(0, y - row, PAGE_W, row * (d.cut.row + 1))
+          ctx.rect(0, y + row * d.cut.row, x + d.cut.w, row)
+          ctx.clip()
+        }
         drawItem(ctx, d.item, d.shown === undefined)
         ctx.restore()
       }

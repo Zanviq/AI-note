@@ -95,7 +95,7 @@ export async function openPdf(source: string | ArrayBuffer, onReady = () => {}) 
         ready.delete(number)
         ready.set(number, have) // 최근에 쓴 것을 뒤로
       }
-      if (have?.width !== width) {
+      if (!have || have.width < width) { // 이미 더 크게 그려 둔 것이 있으면 줄여 쓴다
         wanted.set(number, width)
         queueMicrotask(work)
       }

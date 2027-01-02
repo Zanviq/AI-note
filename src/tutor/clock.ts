@@ -12,7 +12,7 @@ export function createClock() {
   function tick(now: number) {
     ticking = false
     if (paused || !jobs.size) return
-    time += Math.min(64, Math.max(0, now - last))
+    time += Math.min(40, Math.max(0, now - last)) // 잠깐 버벅여도 건너뛰지 않고 이어서 움직인다
     last = now
     for (const job of [...jobs]) {
       const k = job.ms > 0 ? Math.min(1, (time - job.from) / job.ms) : 1

@@ -8,6 +8,7 @@ import {
   shifted, union, within, type Box, type Item, type Page, type Picture, type Point, type Shift, type Spot, type Stroke, type TextBox,
 } from './ink.ts'
 import { foreseeSettings } from './foresee/index.ts'
+import { MOVE, between, calm, glide as glideOf } from './motion.ts'
 import { openPdf, type Pdf } from './pdf.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
@@ -159,31 +160,65 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   }
 
   function redraw() {
-    frame ||= requestAnimationFrame(() => {
-      frame = 0
-      view = clampView(view, size, tops.at(-1)!)
-      pdf?.begin()
-      baseCtx.setTransform(1, 0, 0, 1, 0, 0)
-      baseCtx.fillStyle = DESK
-      baseCtx.fillRect(0, 0, base.width, base.height)
-      const hidden = new Set<Item | undefined>(selection?.shift ? selection.items : [])
-      hidden.add(editing?.old)
-      note.pages.forEach((page, i) => {
-        const top = view.y + tops[i] * view.s
-        if (top > size.h || top + page.h * view.s < 0) return
-        toPage(baseCtx, i)
-        baseCtx.fillStyle = '#0000001a' // 책상에 놓인 종이의 가장자리와 그림자
-        baseCtx.fillRect(-1 / view.s, -1 / view.s, PAGE_W + 2 / view.s, page.h + 2 / view.s)
-        baseCtx.fillRect(0, 0, PAGE_W, page.h + 3 / view.s)
-        drawPage(baseCtx, page, on(page).filter((item) => !hidden.has(item)), note.paper,
-          page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
-      })
-      showPlace()
-      for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
-      drawLive()
-      placeText()
-      for (const run of watchers) run()
+    frame ||= requestAnimationFrame(paint)
+  }
+
+  /** 옮겨 가는 중이면 도착할 화면 */
+  let landing: View | null = null
+  /** 폭이 바뀐 종이를 옮기는 동안만 잠깐 가장자리에 맞추지 않는다. */
+  let loose = false
+  /** 지금 화면에서 next까지 이어서 옮긴다. */
+  function glideTo(next: View, ms: number, free = false) {
+    settle()
+    const from = view
+    if (calm()) return void ((view = next), redraw())
+    landing = next
+    let before = 0, time = 0
+    const step = (now: number) => {
+      time += before ? Math.min(40, now - before) : 0
+      before = now
+      const k = Math.min(1, time / ms)
+      view = k < 1 ? between(from, next, glideOf(k)) : next
+      loose = free && k < 1
+      cancelAnimationFrame(frame)
+      paint()
+      loose = false
+      if (k < 1) fling = requestAnimationFrame(step)
+      else landing = null
+    }
+    fling = requestAnimationFrame(step)
+  }
+  /** 옮기던 것이나 미끄러지던 것을 멈춘다. 옮기던 중이면 도착할 곳에 바로 둔다. */
+  function settle() {
+    cancelAnimationFrame(fling)
+    if (landing) view = landing
+    landing = null
+  }
+
+  function paint() {
+    frame = 0
+    if (!loose) view = clampView(view, size, tops.at(-1)!)
+    pdf?.begin()
+    baseCtx.setTransform(1, 0, 0, 1, 0, 0)
+    baseCtx.fillStyle = DESK
+    baseCtx.fillRect(0, 0, base.width, base.height)
+    const hidden = new Set<Item | undefined>(selection?.shift ? selection.items : [])
+    hidden.add(editing?.old)
+    note.pages.forEach((page, i) => {
+      const top = view.y + tops[i] * view.s
+      if (top > size.h || top + page.h * view.s < 0) return
+      toPage(baseCtx, i)
+      baseCtx.fillStyle = '#0000001a' // 책상에 놓인 종이의 가장자리와 그림자
+      baseCtx.fillRect(-1 / view.s, -1 / view.s, PAGE_W + 2 / view.s, page.h + 2 / view.s)
+      baseCtx.fillRect(0, 0, PAGE_W, page.h + 3 / view.s)
+      drawPage(baseCtx, page, on(page).filter((item) => !hidden.has(item)), note.paper,
+        page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
     })
+    showPlace()
+    for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
+    drawLive()
+    placeText()
+    for (const run of watchers) run()
   }
 
   /** 하단바의 쪽 번호와 배율 */
@@ -594,7 +629,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   }
 
   live.onpointerdown = (e) => {
-    cancelAnimationFrame(fling)
+    settle()
     if (e.pointerType !== 'touch') {
       if (e.button !== 0 && !(e.buttons & 32)) return
       finish()
@@ -642,7 +677,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   live.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false })
   live.addEventListener('wheel', (e) => {
     e.preventDefault()
-    cancelAnimationFrame(fling)
+    settle()
     if (action) return
     const { x, y } = spotOf(e)
     if (e.ctrlKey) view = zoomAt(view, Math.exp(-e.deltaY / 200), x, y, size)
@@ -659,7 +694,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   /** 화면 가운데를 그대로 둔 채 배율을 바꾼다. 1은 화면 폭에 맞춘 크기다. */
   function zoomTo(zoom: number) {
     if (action) return
-    cancelAnimationFrame(fling)
+    settle()
     view = clampView(zoomAt(view, (zoom * fitScale(size)) / view.s, size.w / 2, size.h / 2, size), size, tops.at(-1)!)
     redraw()
   }
@@ -695,7 +730,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   }
 
   function goTo(page: number) {
-    cancelAnimationFrame(fling)
+    settle()
     view.y = HEAD - tops[page] * view.s
     redraw()
   }
@@ -870,7 +905,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     view: () => view,
     clamp: (next) => clampView(next, size, tops.at(-1)!),
     setView(next) {
-      cancelAnimationFrame(fling)
+      settle()
       view = clampView(next, size, tops.at(-1)!)
       redraw()
     },
@@ -896,6 +931,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   const resize = new ResizeObserver(() => {
     const next = { w: paper.clientWidth, h: paper.clientHeight }
     if (!next.w || !next.h) return
+    settle()
     const was = size.w ? { view, fit: fitScale(size) } : places.get(note.id)
     const fit = fitScale(next)
     if (!was) view = { x: 0, y: HEAD, s: fit }
@@ -904,6 +940,8 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       const k = fit / was.fit
       view = { x: was.view.x * k, y: HEAD + (was.view.y - HEAD) * k, s: was.view.s * k }
     }
+    const old = was && { ...was.view }, wide = size.w, beside = size.w && innerWidth === windowW
+    windowW = innerWidth
     size = next
     $('.tabs .now')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     dpr = devicePixelRatio
@@ -911,8 +949,42 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       canvas.width = Math.round(size.w * dpr)
       canvas.height = Math.round(size.h * dpr)
     }
-    redraw()
+    // 넓어질 때는 보던 크기에서 시작해 종이를 키운다. 좁아질 때는 slidePaper가 맡는다.
+    if (beside && old && size.w > wide && !calm()) {
+      const next = clampView(view, size, tops.at(-1)!)
+      view = old
+      glideTo(next, 420, true)
+      loose = true
+    }
+    cancelAnimationFrame(frame)
+    paint() // 다음 프레임까지 미루면 지워진 종이가 한 번 번쩍인다
+    loose = false
+    if (beside && old && size.w < wide) slidePaper(old, wide)
   })
+  let windowW = innerWidth
+  let sliding: Animation[] = []
+  /** 옆에 판이 열리거나 닫혀 종이의 폭이 바뀌었다. 보던 크기에서 새 크기로 이어서 옮긴다. */
+  function slidePaper(old: View, wide: number) {
+    stopSliding()
+    if (calm()) return
+    const k = old.s / view.s, time = { duration: 420, easing: MOVE }
+    const from = `translate(${old.x - view.x * k}px, ${old.y - view.y * k}px) scale(${k})`
+    for (const el of paper.querySelectorAll<HTMLElement>(':scope > canvas, :scope > .tutor-layer, :scope > .foresee')) {
+      el.style.transformOrigin = '0 0'
+      sliding.push(el.animate([{ transform: from }, { transform: 'none' }], time))
+    }
+    for (const el of paper.querySelectorAll(':scope > .toolbar, :scope > .tour')) {
+      if (innerWidth > 760) sliding.push(el.animate([{ transform: `translateX(${(wide - size.w) / 2}px)` }, { transform: 'none' }], time))
+    }
+    // 비서의 펜은 종이와 함께 옮기되 크기는 그대로 둔다.
+    const pen = paper.querySelector('.tutor-pen')
+    if (pen) sliding.push(pen.animate([{ transform: `scale(${1 / k})` }, { transform: 'none' }], time))
+    paper.style.overflow = 'visible' // 줄어드는 동안 넓던 종이가 잘리지 않게 한다
+    sliding[0].onfinish = sliding[0].oncancel = () => { paper.style.overflow = '' }
+  }
+  /** 쓰기 시작하면 바로 제자리에 둔다. 그러지 않으면 펜과 획이 어긋난다. */
+  function stopSliding() { for (const job of sliding.splice(0)) job.cancel() }
+  paper.addEventListener('pointerdown', stopSliding, true)
   resize.observe(paper)
   showHistory()
   drawTabs()
@@ -922,6 +994,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     commitText()
     tutor.close()
     closed = true
+    settle()
     if (size.w) places.set(note.id, { view, fit: fitScale(size) })
     bar.close()
     pdf?.close()

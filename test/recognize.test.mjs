@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { degrees, PDFDocument, StandardFonts } from '@cantoo/pdf-lib'
+import { readBlocks } from '../server/blocks.ts'
+import { boxOf, groupLines, splitInk } from '../server/recognize/lines.ts'
+import { roleOf } from '../server/recognize/role.ts'
+import { createApi } from '../server.ts'
+
+// 손글씨 글꼴(Poor Story, OFL-1.1)을 뼈대 선으로 바꿔 만든 노트 한 쪽. 획마다 [시작 시각, x1, y1, x2, y2, …]
+const sample = JSON.parse(readFileSync(new URL('data/handwriting.json', import.meta.url), 'utf8'))
+const strokes = sample.strokes.map(([at, flat], i) => ({
+  id: `s${i}`, page: 'a', at, tool: 'pen', color: '#000000', width: 3,
+  points: Array.from({ length: flat.length / 2 }, (_, k) => [flat[k * 2], flat[k * 2 + 1], 0.5, k * 16]),
+}))
+const pen = (id, points, at = 1e6) => ({ id, page: 'a', at, tool: 'pen', color: '#ff0000', width: 3, points: points.map(([x, y]) => [x, y, 0.5, 0]) })
+const note = (file, pages) => ({ title: '', createdAt: 1, updatedAt: 1, folderId: null, star: 0, trashedAt: null, cover: '', paper: 'line', file, pages })
+const idsOf = (words) => words.flatMap(([, from, count]) => Array.from({ length: count }, (_, i) => `s${from + i}`))
+
+function start(t, fakes) {
+  const dir = mkdtempSync(join(tmpdir(), 'ai-note-'))
+  const api = createApi(dir, { gemini: fakes ? { fakes } : {} })
+  t.after(() => api.close())
+  const { ctx } = { ctx: api.agent }
+  const insert = (id, { file, pages }) => ctx.db.prepare(`INSERT INTO notes (id, title, createdAt, updatedAt, file, pages) VALUES (?, '', 1, 1, ?, ?)`).run(id, file, JSON.stringify(pages))
+  const save = (items) => {
+    for (const item of items) ctx.db.prepare('INSERT OR REPLACE INTO strokes (id, noteId, page, data) VALUES (?, ?, ?, ?)').run(item.id, 'n', 'a', JSON.stringify(item))
+    ctx.emit('items', { noteId: 'n', pageIds: ['a'] })
+  }
+  return { ctx, dir, insert, save, blocks: () => readBlocks(ctx.db, { noteId: 'n' }) }
+}
+
+test('획을 줄과 낱말로 묶고, 상자는 그 획을 그대로 감싼다', () => {
+  const { lines, marks } = groupLines(strokes)
+  assert.equal(lines.length, sample.lines.length)
+  assert.equal(marks.length, 0)
+  for (const { text, words } of sample.lines) {
+    const ids = idsOf(words)
+    const line = lines.find((l) => l.strokes.some((s) => s.id === ids[0]))
+    assert.deepEqual(line.strokes.map((s) => s.id).sort(), [...ids].sort(), text)
+    splitInk(line, text).forEach((word, i) => {
+      assert.deepEqual(word, { text: words[i][0], box: boxOf(idsOf([words[i]]).map((id) => strokes[id.slice(1)])) })
+    })
+  }
+})
+
+test('밑줄, 동그라미, 형광펜은 글자에 섞지 않는다', () => {
+  const { box } = groupLines(strokes).lines[2]
+  const circle = Array.from({ length: 40 }, (_, i) => [box.x + 80 + Math.cos(i / 6.2) * 95, box.y + box.h / 2 + Math.sin(i / 6.2) * 32])
+  const added = [
+    pen('under', Array.from({ length: 20 }, (_, i) => [box.x + (i * box.w) / 19, box.y + box.h + 5 + (i % 3)])), pen('circle', circle),
+    { ...pen('glow', [[box.x, box.y + 20], [box.x + box.w, box.y + 20]]), tool: 'marker' },
+  ]
+  const { lines, marks } = groupLines([...strokes, ...added])
+  assert.deepEqual(marks.map((m) => m.id).sort(), ['circle', 'glow', 'under'])
+  assert.equal(lines.length, sample.lines.length)
+})
+
+test('분수는 한 줄로 읽는다', () => {
+  const digit = (id, x, y, at) => pen(id, [[x, y], [x + 14, y], [x + 4, y + 26]], at)
+  const { lines, marks } = groupLines([digit('a', 100, 100, 1), pen('bar', [[90, 134], [130, 134]], 2), digit('b', 101, 142, 3), digit('c', 150, 121, 4), digit('d', 172, 121, 5)])
+  assert.deepEqual([lines.length, marks.length], [1, 0])
+})
+
+test('키가 없어도 이 컴퓨터에서 읽고, 바뀐 줄만 다시 읽는다', async (t) => {
+  const { ctx, insert, save, blocks } = start(t)
+  insert('n', note(null, [{ id: 'a', h: 1414 }]))
+  save([...strokes, { ...strokes[0], id: 'tutor', by: 'tutor' }])
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  const first = blocks()
+  const right = sample.lines.filter(({ text }) => first.some((b) => b.text.replaceAll(' ', '') === text.replaceAll(' ', '')))
+  assert.ok(right.length >= 7, `맞은 줄 ${right.length}: ${first.map((b) => b.text)}`)
+  assert.ok(!first.some((b) => b.strokeIds.includes('tutor')))
+
+  const count = () => ctx.db.prepare('SELECT count(*) AS n FROM recognize_lines').get().n
+  const before = count(), last = Math.max(...strokes.flatMap((s) => s.points.map((p) => p[1])))
+  save([pen('new', [[100, last + 90], [130, last + 90], [115, last + 120]])])
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  assert.equal(count(), before + 1)
+  assert.deepEqual(blocks().filter((b) => b.strokeIds[0] !== 'new'), first)
+})
+
+test('Gemini가 다시 읽은 글로 바꾸고, 엉뚱한 줄 번호는 버린다', async (t) => {
+  let calls = 0
+  const { ctx, insert, save, blocks } = start(t, {
+    'recognize.ink': ({ input }) => {
+      calls++
+      const n = Number(input[1].text.match(/\d+/)[0])
+      return [...Array.from({ length: n }, (_, i) => ({ n: i + 1, text: `줄 ${i + 1}?`, role: 'question', sure: 0.9 })), { n: 99, text: '없는 줄', role: 'body', sure: 1 }]
+    },
+  })
+  insert('n', note(null, [{ id: 'a', h: 1414 }]))
+  save(strokes)
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  await ctx.jobs.flush('recognize.ai', 'n/a')
+  assert.deepEqual(blocks().map((b) => [b.text, b.role]), sample.lines.map((_, i) => [`줄 ${i + 1}?`, 'question']))
+  save([])
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  await ctx.jobs.flush('recognize.ai', 'n/a')
+  assert.equal(calls, 1)
+})
+
+test('PDF의 글자 층을 낱말 자리까지 읽는다. 돌려진 쪽도 맞는다', async (t) => {
+  const { ctx, dir, insert, blocks } = start(t)
+  const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica)
+  doc.addPage([500, 700]).drawText('Cells need energy', { x: 50, y: 600, size: 20, font })
+  const turned = doc.addPage([700, 500])
+  turned.setRotation(degrees(90))
+  turned.drawText('sideways', { x: 50, y: 50, size: 20, font, rotate: degrees(90) })
+  writeFileSync(join(dir, 'files/d.pdf'), await doc.save())
+  insert('n', note('d.pdf', [{ id: 'a', h: 1400, pdf: 1 }, { id: 'b', h: 1400, pdf: 2 }]))
+  ctx.emit('note', { noteId: 'n' })
+  await ctx.jobs.flush('recognize.pdf', 'n')
+  const [line, side] = blocks()
+  assert.deepEqual(line.words.map((w) => w.text), ['Cells', 'need', 'energy'])
+  const x = (50 + font.widthOfTextAtSize('Cells ', 20)) * 2, { box } = line.words[1]
+  assert.ok(Math.abs(box.x - x) < 3 && Math.abs(box.w - font.widthOfTextAtSize('need', 20) * 2) < 3, JSON.stringify(box))
+  assert.ok(box.y < 200 && box.y + box.h > 200 - 2, JSON.stringify(box))
+  assert.equal(side.text, 'sideways')
+  assert.ok(side.box.w > side.box.h * 2 && side.box.x >= 0 && side.box.x + side.box.w <= 1000, JSON.stringify(side.box))
+})
+
+test('글의 모양으로 질문과 수식을 가린다', () => {
+  assert.deepEqual(['왜 하늘은 파랗지?', '값을 구하여라', 'F = ma', '세포 호흡'].map(roleOf), ['question', 'question', 'formula', 'body'])
+})

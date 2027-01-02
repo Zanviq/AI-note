@@ -5,7 +5,7 @@ import { createFeed } from '../src/tutor/feed.ts'
 import { markStrokes } from '../src/tutor/marks.ts'
 import { placeBubble, revealView } from '../src/tutor/place.ts'
 import { SCAN_W, freeSpot, inkIn, isDark, lineAt, scanOf, snug, whole } from '../src/tutor/scan.ts'
-import { lookingTime, readStep, readingTime } from '../src/tutor/script.ts'
+import { lookingTime, readStep, readingTime, writingTime } from '../src/tutor/script.ts'
 import { createTaps } from '../src/tutor/taps.ts'
 
 /** 펜의 움직임을 흉내 낸다. 글은 x 0~100에 있다. */
@@ -231,4 +231,9 @@ test('수식 명령은 읽을 글자로 세지 않고, 긴 줄은 더 오래 보
   assert.equal(readingTime('$6\\,\\text{N}\\cdot\\text{s}$'), readingTime('6 N s'))
   assert.ok(lookingTime({ w: 620, h: 28 }) > 1200)
   assert.ok(lookingTime({ w: 90, h: 28 }) < 800)
+})
+
+test('여백 글은 길어도 4초 남짓에 다 쓴다', () => {
+  assert.ok(writingTime('힘') >= 900)
+  assert.ok(writingTime('가'.repeat(300)) <= 4200)
 })

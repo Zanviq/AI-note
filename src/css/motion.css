@@ -1,4 +1,4 @@
-/* 움직임은 여기에 모은다. 기준은 DESIGN.md의 "움직임". 창 둘레의 빛만 style.css에 모양과 함께 둔다. */
+/* 움직임은 여기에 모은다. 기준은 DESIGN.md의 "움직임". */
 :root { --move: cubic-bezier(.45, .05, .2, 1); }
 .tutor-pen.gone { opacity: 0; visibility: hidden; }
 .ghost, .away { pointer-events: none; }
@@ -34,3 +34,12 @@ dialog.away { position: fixed; z-index: 10; inset: 0; margin: auto; height: fit-
 @media (prefers-reduced-motion: no-preference) and (max-width: 760px) {
   @keyframes aside { from { transform: translateY(104%); } }
 }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes open { from { opacity: 0; scale: .96; } }
+  @keyframes word { from { opacity: 0; color: var(--b); } }
+  @keyframes orb { 50% { scale: .8; opacity: .55; } }
+  .aura.on i + i { animation: aura 5s ease-in-out infinite alternate; }
+  .aura.on i + i + i { animation-direction: alternate-reverse; }
+  @keyframes aura { from { opacity: 0; } to { opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

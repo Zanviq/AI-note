@@ -1,4 +1,11 @@
-import './style.css'
+// 순서가 곧 우선순위다. 같은 무게의 규칙은 아래 파일이 이긴다.
+import './css/tokens.css'
+import './css/base.css'
+import './css/library.css'
+import './css/editor.css'
+import './css/tools.css'
+import './css/tutor.css'
+import './css/motion.css'
 import { getNote, onOffline } from './api.ts'
 import { openEditor } from './editor.ts'
 import { startDots } from './foresee/index.ts'

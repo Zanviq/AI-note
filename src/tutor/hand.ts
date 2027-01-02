@@ -5,7 +5,8 @@ type Maybe<T> = T | null | Promise<T | null>
 /** 학생의 방식으로 긋고 쓰는 손. 못 하면 null을 주고, 그러면 기본 표시와 글꼴을 쓴다. */
 export type Hand = {
   mark?(style: MarkStyle, box: Box, page: Page): Maybe<Stroke[]>
-  write?(text: string, box: Box, size: number): Maybe<Stroke[]>
+  /** latex가 있으면 text 대신 수식을 쓴다. */
+  write?(text: string, box: Box, size: number, page: Page, latex?: string): Maybe<Stroke[]>
 }
 let hand: Hand = {}
 export const useHand = (next: Hand) => { hand = next }

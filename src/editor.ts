@@ -1,5 +1,7 @@
 import { newId, noteItems, patchNote, saveItems, upload, type Note } from './api.ts'
 import { exportNote } from './export.ts'
+import { joinTutor } from './hand/join.ts'
+import { teachHand } from './hand/teach.ts'
 import { icon } from './icons.ts'
 import {
   LINE_HEIGHT, PAGE_H, PAGE_W, bounds, caught, clipTo, drawItem, drawPage, fileUrl, hits, isStroke, onPicture, pageAt, pageTops,
@@ -812,6 +814,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       menu(b, [
         { label: 'PDF로 내보내기', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
         { label: '이름 바꾸기', run: () => { rename().catch(fail) } },
+        { label: '내 글씨 알려 주기', run: teachHand },
         { label: '미리 준비하기 설정', run: () => { foreseeSettings().catch((error) => fail(error, '설정을 불러오거나 바꾸지 못했어요. 다시 해 보세요.')) } },
       ])
     }
@@ -847,6 +850,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   onPicture.add(redraw)
   document.fonts.ready.then(() => { if (!closed) redraw() })
 
+  joinTutor()
   const tutor = attachTutor<Stroke>({
     note, el: paper,
     size: () => size,

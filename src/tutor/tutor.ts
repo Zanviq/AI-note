@@ -402,7 +402,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     focus = region
     if (!(await visit(region, me)) || me !== turn) return
     const dark = !!scan && isDark(scan, fit.box)
-    const strokes = sum || dark ? null : await handWrite(step.text, fit.box, fit.size)
+    const strokes = dark ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
     if (me !== turn) return
     if (strokes) return ink(on, page, strokes, Math.min(6000, step.text.length * 110), dark).then(wrote)
     const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: dark ? TUTOR_LIGHT : TUTOR_INK }

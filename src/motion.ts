@@ -4,7 +4,7 @@ import { PAGE_W } from './ink.ts'
 
 /** 움직임의 기준. 시간과 모양은 DESIGN.md의 "움직임"에 적어 둔다. */
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-/** 나타나는 것은 빠르게 시작해 천천히 멎는다. style.css의 --ease와 같다. */
+/** 나타나는 것은 빠르게 시작해 천천히 멎는다. css/tokens.css의 --ease와 같다. */
 export const EASE = 'cubic-bezier(.2, .8, .2, 1)'
 /** 자리를 옮기는 것은 천천히 떠나 천천히 멎는다. */
 export const MOVE = 'cubic-bezier(.45, .05, .2, 1)'

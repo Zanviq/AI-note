@@ -1,0 +1,43 @@
+/* 도구 막대와 도구의 설정 창, 펜 그림 */
+.toolbar { position: absolute; top: 8px; left: 50%; translate: -50%; display: flex; align-items: center; gap: 2px; width: max-content; max-width: calc(100% - 20px); height: 64px; padding: 0 10px; border-radius: 16px; background: var(--surface); box-shadow: var(--high); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: none; -webkit-user-select: none; }
+.toolbar i { flex: none; width: 1px; height: 24px; margin: 0 8px; background: var(--line); }
+.toolbar .icon, .pen { border-radius: 10px; }
+.pen { flex: none; align-self: stretch; display: grid; justify-items: center; align-items: start; width: 46px; overflow: hidden; }
+.pen .nib { margin-top: 16px; transition: translate .18s var(--ease); }
+.pen[aria-pressed=true] .nib { --c: var(--b); translate: 0 -11px; }
+.toolbar .icon[aria-pressed=true] { background: var(--fill); color: var(--ink); }
+.toolbar .icon[aria-pressed=true] :is(.f, .s) { fill: var(--b); }
+.toolbar .ask-tool { flex: none; display: flex; align-items: center; width: auto; gap: 6px; height: 46px; margin-right: 6px; padding: 0 12px 0 10px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
+.toolbar :focus-visible { outline-offset: -2px; }
+.nib .w { fill: #fff; }
+
+.settings { display: grid; gap: 14px; width: 312px; padding: 14px 18px 18px; }
+.sample { display: block; width: 276px; height: 73px; border-radius: 9px; background: #f4f5f7; }
+.sorts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0 -6px; }
+.sorts label { position: relative; }
+.sorts span { display: grid; justify-items: center; gap: 0; padding: 8px 0 6px; border-radius: 10px; color: var(--muted); font-size: 12px; font-weight: 550; white-space: nowrap; letter-spacing: -.02em; }
+.sorts .nib { height: 46px; overflow: hidden; }
+.sorts b { font-weight: 550; }
+.sorts :checked + span { --c: var(--b); background: var(--fill); color: var(--ink); }
+.sorts :checked + span b { font-weight: 700; }
+.color { display: flex; align-items: center; justify-content: space-between; margin-bottom: -8px; }
+.custom { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 14px; cursor: pointer; }
+.custom input { width: 30px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+.custom input::-webkit-color-swatch-wrapper { padding: 0; }
+.custom input::-webkit-color-swatch { border: 1px solid #0003; border-radius: 10px; }
+.delete { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border-radius: 10px; background: color-mix(in srgb, var(--red) 8%, #0000); color: var(--red); font-weight: 600; }
+
+@media (hover: hover) {
+  .pen:hover { background: var(--press); }
+  .icon[aria-pressed=true]:hover, .pen[aria-pressed=true]:hover { background: var(--soft); }
+}
+/* 세운 태블릿에서도 올가미까지 한 줄에 들어오게 한다. */
+@media (max-width: 900px) {
+  .pen { width: 38px; }
+  .toolbar { gap: 1px; }
+  .toolbar i { margin: 0 4px; }
+}
+@media (max-width: 760px) {
+  .toolbar .ask-tool { font-size: 0; gap: 0; padding: 0 13px; }
+  .toolbar { left: 8px; right: 8px; translate: none; width: auto; max-width: none; }
+}

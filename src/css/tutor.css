@@ -1,0 +1,94 @@
+/* 비서: 펜, 말풍선, 대화, 조작 막대, 창 둘레의 빛, 펼친 노트, 준비된 답의 점 */
+.tutor-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tutor-layer canvas { cursor: inherit; }
+.tutor-pen { position: absolute; left: 0; top: 0; width: 64px; height: 64px; filter: drop-shadow(0 2px 2px #0003); transform-origin: 3px 61px; }
+.tutor-pen svg { display: block; }
+.tutor-pen.up { rotate: -5deg; filter: drop-shadow(5px 9px 4px #0002); }
+.tutor-sum { position: absolute; left: 0; top: 0; width: max-content; line-height: 1.3; white-space: nowrap; }
+.tutor-sum.flow { white-space: normal; }
+.tutor-sum .katex { font-size: 1.1em; }
+/* AI 영역. 먹색 판에 밝은 글자, 빛은 노랑 하나. 색 이름을 바꿔 끼우므로 안쪽 규칙은 그대로다. */
+.bubble, .panel.tutor, .tour, .hint {
+  --surface: #1a1b1f; --raised: #292a30; --ink: #f4f4f1; --muted: #a8a9ae; --line: #ffffff1f; --press: #ffffff14; --a: #f4f4f1; --t: #f4f4f1;
+  --edge: inset 0 0 0 1px #ffffff12, inset 0 1px 0 #ffffff24; --lift: 0 12px 28px -6px #0000003d, 0 2px 6px #00000026;
+  color: var(--ink);
+}
+.orb { flex: none; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: var(--b); box-shadow: 0 0 0 4px #ffdf3d2e, 0 0 12px 2px #ffdf3d66; }
+.bubble { position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(360px, calc(100% - 20px)); border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); word-break: keep-all; overflow-wrap: anywhere; }
+.bubble::before { content: ''; position: absolute; width: 14px; height: 14px; rotate: 45deg; background: var(--surface); }
+.bubble[data-side=below]::before { top: -6px; left: calc(var(--tail) - 8px); border-top-left-radius: 4px; }
+.bubble[data-side=above]::before { bottom: -6px; left: calc(var(--tail) - 8px); border-bottom-right-radius: 4px; }
+.bubble[data-side=right]::before { left: -6px; top: calc(var(--tail-y) - 8px); border-bottom-left-radius: 4px; }
+.bubble[data-side=left]::before { right: -6px; top: calc(var(--tail-y) - 8px); border-top-right-radius: 4px; }
+.bubble[data-side=over]::before { display: none; }
+.bubble.mute { opacity: 0; pointer-events: none; }
+.bubble.faint { opacity: .2; }
+.bubble .grip { position: absolute; z-index: 1; inset: 0 0 auto; height: 44px; cursor: grab; touch-action: none; }
+.bubble .grip .icon { position: absolute; top: 0; right: 0; color: var(--muted); }
+.bubble .grip .icon svg { width: 17px; }
+.bubble .said { max-height: min(46dvh, 420px); padding: 11px 42px 11px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.bubble .said:not(:has(.part:not([hidden]))) { padding: 0; }
+.said { font-size: 16px; line-height: 1.6; }
+.said .part + .part { margin-top: 2px; }
+.said ul { display: grid; gap: 2px; padding: 2px 0 2px 16px; list-style: disc; }
+.said b { font-weight: 700; color: var(--b); }
+.said code { font: inherit; color: var(--muted); }
+.said .katex { font-size: 1.08em; }
+.said .katex-display { margin: 4px 0; overflow: auto hidden; }
+.after { display: flow-root; padding: 0 16px; }
+.bubble .think { padding-right: 30px; }
+.think { display: flex; align-items: center; gap: 9px; min-height: 44px; color: var(--muted); font-size: 14px; }
+.said:has(.part:not([hidden])) + .after .think { min-height: 24px; padding-bottom: 10px; }
+.oops { padding: 11px 26px 4px 0; font-weight: 550; }
+.sources { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
+.sources button { min-height: 36px; max-width: 100%; padding: 0 14px; border-radius: 10px; background: var(--raised); color: var(--t); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; margin: 0 -10px; padding-bottom: 4px; font-size: 14px; }
+.acts button { min-height: 44px; padding: 0 10px; border-radius: 9px; color: var(--muted); font-weight: 600; }
+.acts span { padding: 0 10px; color: var(--muted); }
+.acts .primary { min-height: 44px; margin: 6px 0 10px 10px; padding: 0 16px; border-radius: 11px; background: var(--b); color: #1a1b1f; font-weight: 650; }
+.composer { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 4px 0 18px; border: 1px solid var(--line); border-radius: 15px; background: var(--raised); transition: border-color .15s; }
+.composer:focus-within { border-color: var(--b); }
+.composer input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; font-size: 16px; }
+.composer input::placeholder { color: var(--muted); opacity: 1; }
+.composer button { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 11px; background: var(--ink); color: #1a1b1f; }
+.halt svg, .composer [aria-label=중단하기] svg { width: 15px; fill: currentColor; }
+.after .composer { margin: 2px -4px 14px; }
+.tour { position: absolute; z-index: 3; left: 50%; bottom: 16px; translate: -50%; display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); white-space: nowrap; }
+.hint { position: absolute; z-index: 3; left: 50%; top: 84px; translate: -50%; width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 11px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--edge), var(--lift); color: var(--ink); font-weight: 600; text-align: center; pointer-events: none; animation: open .18s var(--ease); }
+.tour button { min-height: 46px; padding: 0 15px; border-radius: 11px; font-weight: 600; }
+.tour .icon { width: 46px; padding: 0; color: var(--muted); }
+.tour .primary { background: var(--b); color: #1a1b1f; }
+.tour .halt { display: flex; align-items: center; gap: 7px; background: var(--raised); }
+.panel.tutor { position: relative; z-index: 4; display: flex; flex-direction: column; width: min(380px, 44%); border-radius: 16px; background: var(--surface); box-shadow: var(--edge); overflow: hidden; }
+.tutor header { gap: 10px; padding: 12px 8px 8px 20px; background: none; }
+.chat { flex: 1; min-height: 0; padding: 4px 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #ffffff40 #0000; }
+.chat .after { padding: 0; }
+.chat .said { padding-bottom: 12px; }
+.chat .part + .part { margin-top: 10px; }
+.ask { width: fit-content; max-width: 86%; margin: 10px 0 14px auto; padding: 9px 15px; border-radius: 14px 14px 4px 14px; background: var(--raised); }
+.ask.clip { padding: 4px 8px; background: #fff; }
+.ask img { display: block; max-width: 100%; max-height: 120px; }
+.tutor > .composer { flex: none; margin: 0 12px 12px; }
+
+/* 비서가 화면을 움직이는 동안 창 둘레에 켜지는 노란 빛. 첫 겹은 늘 켜져 있고, 나머지 두 겹은 서로 마주 보는 모서리에서 번갈아 밝아진다.
+   투명도만 바꾸므로 필기와 이동을 늦추지 않는다. */
+.aura { position: fixed; z-index: 3; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
+.aura.on { opacity: 1; visibility: visible; transition: opacity .5s; }
+.aura i { position: absolute; inset: 3px; border-radius: 13px; box-shadow: 0 0 0 20px var(--b), inset 0 0 10px #ffe14dcc; }
+.aura i + i { --from: 125deg; box-shadow: inset 0 0 28px 3px #ffe14de6; -webkit-mask: linear-gradient(var(--from), #000, #0000 48%); mask: linear-gradient(var(--from), #000, #0000 48%); opacity: .5; }
+.aura i + i + i { --from: -55deg; }
+
+.book { position: absolute; z-index: 2; inset: 0; background: color-mix(in oklab, var(--bg), var(--a) 12%); box-shadow: -8px 0 24px #0003; }
+.book header { position: absolute; z-index: 4; top: 12px; left: 50%; translate: -50%; display: flex; align-items: center; max-width: calc(100% - 24px); padding: 4px 6px 4px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--high); }
+.book strong { min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book a { flex: none; margin-left: 10px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 14px; font-weight: 600; line-height: 44px; }
+
+.foresee button { position: absolute; left: -14px; top: -22px; display: grid; place-items: center; width: 28px; height: 44px; }
+.foresee button::after { content: ''; width: 12px; height: 12px; border: 2px solid var(--a); border-radius: 50%; background: var(--b); animation: open .18s var(--ease); }
+
+@media (hover: hover) {
+  .acts button:not(.primary):hover, .tour button:not(.primary):hover, .sources button:hover, .book a:hover { background: var(--press); }
+}
+@media (max-width: 760px) {
+  .panel.tutor { position: absolute; inset: auto 0 0; width: auto; height: 46%; margin: 0; border-radius: 16px 16px 0 0; }
+}

@@ -1,6 +1,6 @@
 /*
  * 아이콘은 모두 이 앱을 위해 직접 그렸다. 24칸 안에 1.9 굵기 선으로 그리고, 한 군데만 채운다.
- * 채운 면(class f)과 빈 면(class s)은 고른 도구에서 노랑으로 바뀐다(style.css).
+ * 채운 면(class f)과 빈 면(class s)은 고른 도구에서 노랑으로 바뀐다(css/tools.css).
  */
 const f = (d: string) => `<path class="f" d="${d}"/>`
 const l = (d: string) => `<path d="${d}"/>`

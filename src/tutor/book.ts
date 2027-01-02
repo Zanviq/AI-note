@@ -5,7 +5,7 @@ import { esc } from '../ui.ts'
 import { HEAD, clampView, fitScale, zoomAt, type View } from '../view.ts'
 import type { Desk } from './desk.ts'
 
-/** 덮는 데 드는 시간. motion.css의 .book.away와 같다. */
+/** 덮는 데 드는 시간. css/motion.css의 .book.away와 같다. */
 export const BOOK_MS = 360
 export type Book = Desk & { show(): void; close(): void }
 

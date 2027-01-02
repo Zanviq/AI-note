@@ -1,0 +1,15 @@
+/* 색, 모서리, 글자, 그림자, 움직임의 값. 모두 여기에만 적는다. 기준은 DESIGN.md */
+/* 먹과 노랑. 아래 줄의 값만 정하고 나머지는 섞어서 만든다. a 대표 색, b 강조 색, on a 위의 글자 */
+:root {
+  --bg: #eeeff1; --surface: #fff; --ink: #17181b; --a: #1a1b1f; --b: #ffdf3d; --c: #c6cad2; --on: #ffe65c; --red: #c02c20; --t: #2746c9;
+  --muted: color-mix(in oklab, var(--ink) 66%, var(--bg));
+  --bar: color-mix(in oklab, var(--c) 70%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 11%, #0000);
+  --press: color-mix(in srgb, var(--ink) 7%, #0000);
+  --fill: color-mix(in srgb, var(--ink) 6%, #0000);
+  --soft: color-mix(in oklab, var(--a) 13%, var(--surface));
+  --strong: color-mix(in oklab, var(--a) 82%, var(--ink));
+  --high: 0 0 0 1px #0000001f, 0 6px 18px #0000001a;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  accent-color: var(--a); -webkit-tap-highlight-color: transparent;
+}

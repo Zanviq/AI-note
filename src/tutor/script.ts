@@ -34,5 +34,8 @@ export function readStep(v: any): Step | undefined {
   }
 }
 
-/** 읽는 데 걸리는 시간(ms). 조용히 훑는 속도라 답답하지 않게 짧게 잡았다. */
-export const readingTime = (text: string) => Math.min(6500, 500 + text.replace(/\s/g, '').length * 60)
+/** 읽는 데 걸리는 시간(ms). 조용히 훑는 속도라 답답하지 않게 짧게 잡았다. 수식 명령은 글자로 세지 않는다. */
+export const readingTime = (text: string) => Math.min(6500, 500 + text.replace(/\\[a-zA-Z]+|\\.|[\s${}^_]/g, '').length * 60)
+
+/** 밑줄 그은 글을 읽는 시간(ms). 글자 수를 모르므로 줄의 길이로 어림한다. */
+export const lookingTime = ({ w, h }: { w: number; h: number }) => Math.min(2600, 500 + (w / Math.max(h, 12)) * 40)

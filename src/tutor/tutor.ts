@@ -14,12 +14,14 @@ import { TUTOR_INK, TUTOR_LIGHT, inkTime, markStrokes } from './marks.ts'
 import { CLEAR, between, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
 import { hasTex, needTex, rich, tex } from './rich.ts'
 import { freeSpot, inkIn, isDark, whole, type Scan } from './scan.ts'
-import { lookingTime, readingTime } from './script.ts'
+import { lookingTime, readingTime, writingTime } from './script.ts'
 
 /** 말풍선에 담는 글의 한도. 넘으면 사이드바로 옮긴다. */
 const BUBBLE_MAX = 220
 /** 답이 이만큼 안 오면 무엇을 하는 중인지 말한다. */
 const SLOW_MS = 6000
+/** 글씨의 획과 획 사이에 드는 시간. 획의 시간과 같은 잣대(ms)다. */
+const HOP = 45
 
 type Part = { text: string; stop: number }
 type Source = { region: Region; style?: MarkStyle; name: string }
@@ -407,6 +409,29 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     restPen()
   }
 
+  /** 글씨처럼 짧은 획이 많은 것. 획마다 따로 움직이면 몇 배로 늘어지므로 전체를 한 번에 재생하고, 한 프레임에 여러 획을 넘길 수 있다. */
+  async function scribble(on: Desk, page: Page, strokes: Stroke[], ms: number, dark: boolean) {
+    const base = { noteId: on.note.id, pageId: page.id, dark }
+    const ends: number[] = []
+    const lengths = strokes.map((s) => Math.max(20, s.points.at(-1)![3]))
+    for (const length of lengths) ends.push((ends.at(-1) ?? 0) + length + HOP)
+    const [x, y] = strokes[0].points[0]
+    await movePen(page.id, { x, y }, on)
+    let n = 0
+    await clock.tween(calm() ? 0 : ms, (k) => {
+      const now = k * ends.at(-1)!
+      while (n < strokes.length && (k === 1 || now >= ends[n])) talk?.drawn.push({ ...base, item: strokes[n++] })
+      live = null
+      if (n < strokes.length) {
+        const part = (now - (ends[n - 1] ?? 0)) / lengths[n], item = partOf(strokes[n], Math.min(1, part)), tip = item.points.at(-1)!
+        live = { ...base, item, shown: Math.min(1, part) }
+        if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up: part >= 1, spot: { x: tip[0], y: tip[1] } })
+      }
+      paint()
+    })
+    restPen()
+  }
+
   function restPen() {
     const tip = layer?.tip
     if (!tip) return
@@ -464,7 +489,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const dark = !!scan && isDark(scan, fit.box)
     const strokes = !own ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
     if (me !== turn) return
-    if (strokes) return ink(on, page, strokes, Math.min(6000, step.text.length * 110), dark).then(wrote)
+    if (strokes) return scribble(on, page, strokes, writingTime(step.text), dark).then(wrote)
     const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: dark ? TUTOR_LIGHT : TUTOR_INK }
     const base = { noteId: on.note.id, pageId: page.id, dark, tex: sum }
     const { lines } = layout(item), length = [...item.text].length

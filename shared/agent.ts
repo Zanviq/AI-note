@@ -113,13 +113,16 @@ export type Ask = {
   followUpOf?: string
   /** 기본은 바로 답하기 */
   mode?: 'answer' | 'hint'
+  /** "자료에서 찾기"를 눌렀다. 공부 물음이 아닌 것으로 보여도 자료에서 찾는다. */
+  find?: true
 }
 
 /** POST /api/agent/ask가 한 줄에 하나씩 보내는 것. 마지막은 늘 done이나 fail이다. 둘 다 없이 끝나면 연결이 끊긴 것이다. */
 export type AskEvent =
   | Step
   /** prepared: 미리 준비해 둔 답이었는지 */
-  | { do: 'done'; prepared: boolean }
+  /** offer: 공부 물음이 아닌 것으로 보고 자료를 찾지 않았다. 화면은 "자료에서 찾기"를 권하고, 누르면 find를 붙여 다시 묻는다. */
+  | { do: 'done'; prepared: boolean; offer?: 'find' }
   /** message는 그대로 보여 줘도 되는 말 */
   | { do: 'fail'; code: AiCode; message: string }
 

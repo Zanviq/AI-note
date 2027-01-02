@@ -63,6 +63,14 @@ function network(...answers) {
   }, { sent })
 }
 
+test('공부 물음이 아닌 글이면 자료에서 찾기를 권하고, 찾아 달라고 하면 권하지 않는다', async (t) => {
+  const app = start(t, { gemini: { fakes: { answer: () => JSON.stringify({ say: '안녕하세요!' }), 'answer.sense': () => ({ answers: { study: { noul: 0.1 } } }) } } })
+  await app.call('PUT', 'notes/n1', note)
+  saveBlocks(app.db, 'n1', 'a', 'ink', [block('b1', '안녕')])
+  assert.deepEqual((await app.ask(question)).at(-1), { do: 'done', prepared: false, offer: 'find' })
+  assert.deepEqual((await app.ask({ ...question, id: 'q2', find: true })).at(-1), { do: 'done', prepared: false })
+})
+
 test('질문하면 대본을 한 줄씩 보내고 기록한다', async (t) => {
   const app = start(t, { gemini: { fakes: { answer: ({ input }) => JSON.stringify({ say: input.includes('관성이란?') ? '관성은 그대로 있으려는 성질이에요.' : '?' }) } } })
   await app.call('PUT', 'notes/n1', note)

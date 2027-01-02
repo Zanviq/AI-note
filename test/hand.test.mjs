@@ -10,7 +10,7 @@ import { emphasisOf, gather, learnPage } from '../server/style/learn.ts'
 import { findMarks } from '../server/style/marks.ts'
 import { random } from '../src/hand/compose.ts'
 import { frame, partsOf, plainInk } from '../src/hand/hangul.ts'
-import { BLANK_HAND, mark, write } from '../src/hand/index.ts'
+import { BLANK_HAND, mark, measure, write } from '../src/hand/index.ts'
 import { createApi } from '../server.ts'
 
 /** 기본 획을 흔들고 가까운 획을 이어 써서 사람이 쓴 줄처럼 만든다. cuts는 글자마다 끝 획의 순번 */
@@ -158,4 +158,16 @@ test('쪽을 읽으면 배우고, 알려 준 문장에서는 바로 배운다', 
   assert.ok(!(await hand()).chars['쥐'] && (await hand()).chars['급'])
   await call('PATCH', 'notes/n1', { trashedAt: 5 })
   assert.deepEqual((await hand()).chars, {})
+})
+
+test('미리 잰 크기 그대로 쓰면 넘치지 않는다', async () => {
+  const text = '나무가 자란다', { strokes } = scribble(text)
+  const { hand } = gather([await learnPage([blockOf('b', text, strokes)], strokes)])
+  for (const h of [hand, { ...hand, gap: 24, space: 70 }]) for (const what of [{ text: '분모가 0이면 안 되니까 x는 2가 아니에요' }, { text: '', latex: '\\frac{a-c}{b+d}' }]) {
+    const size = measure(what, { hand: h })
+    for (const em of [26, 22, 18]) for (const w of [620, 300, 130]) {
+      const room = size(w, em), done = write(what, { x: 50, y: 50, ...room }, { page: 'a', hand: h, size: em })
+      assert.ok(room.w <= w + 2 && !done.overflow && done.size === Math.max(20, em), `${w} ${em}`)
+    }
+  }
 })

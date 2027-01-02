@@ -109,7 +109,7 @@ export function findMarks(strokes: Stroke[], blocks: Block[]): Mark[] {
       const near = texts.map((b) => ({ b, h: tall(b), x: overlap(box.x, right(box), b.box.x, right(b.box)) })).filter(({ x }) => x > box.w * 0.5)
       const on = stroke.tool === 'marker' && near.find(({ b, h }) => y > b.box.y + h * 0.15 && y < bottom(b.box) - h * (stroke.width > h * 0.45 ? 0.05 : 0.25))
       if (on) { add('highlight', [shape], on.b, pick(on.b, covers)); continue }
-      const under = near.map((n) => ({ ...n, d: y - bottom(n.b.box) })).filter(({ d, h }) => d > -h * 0.3 && d < h * 0.75).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0]
+      const under = near.map((n) => ({ ...n, d: y - bottom(n.b.box) })).filter(({ b, d, h }) => d > -h * (b.source === 'ink' ? 0.38 : 0.3) && d < h * 0.75).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0]
       if (under) add('underline', [shape], under.b, { ...pick(under.b, covers), wave: waveOf(spots, box) })
       continue
     }

@@ -106,6 +106,20 @@ function wrap(lines: Chunk[][], width: number): Row[] {
 const heightOf = (rows: Row[], leading: number) =>
   rows.reduce((sum, r, i) => sum + (r.bottom - r.top) + (i ? (leading - 1) * 100 : 0), 0)
 
+const widest = (rows: Row[]) => Math.max(0, ...rows.map((r) => r.list.reduce((x, c, i) => x + c.w + (i ? c.gap : 0), 0)))
+const leadingOf = (hand: Hand) => Math.max(1.3, Math.min(1.8, hand.leading))
+
+/** 자리를 잡기 전에, 그 폭과 크기로 쓰면 얼마나 차지하는지 재는 함수를 준다. 못 쓰는 글자가 있으면 null. write와 같은 글자로 잰다. */
+export function measure({ text, latex }: { text: string; latex?: string }, { hand, seed = hash(text + (latex ?? '')) }: { hand: Hand; seed?: number }) {
+  const missing = new Set<string>()
+  const lines = chunks(text, latex, hand, random(seed), missing)
+  if (missing.size) return null
+  return (width: number, size: number) => {
+    const em = Math.max(SMALLEST, size) / 100, rows = wrap(lines, width / em)
+    return { w: Math.ceil(widest(rows) * em) + 1, h: Math.ceil(heightOf(rows, leadingOf(hand)) * em) + 1 }
+  }
+}
+
 /** 학생의 글씨로 상자 안에 쓴다. 글 속의 $…$는 수식으로 쓴다. 화면 없이도 돈다. */
 export function write({ text, latex }: { text: string; latex?: string }, box: Box, options: Options): Written {
   const { hand } = options
@@ -113,10 +127,10 @@ export function write({ text, latex }: { text: string; latex?: string }, box: Bo
   const rand = random(seed), missing = new Set<string>()
   const lines = chunks(text, latex, hand, rand, missing)
   let size = Math.max(SMALLEST, options.size ?? hand.memo?.size ?? hand.size)
-  let rows: Row[], leading = Math.max(1.3, Math.min(1.8, hand.leading))
+  let rows: Row[], leading = leadingOf(hand)
   for (;;) {
     rows = wrap(lines, (box.w / size) * 100)
-    const wide = Math.max(...rows.map((r) => r.list.reduce((x, c, i) => x + c.w + (i ? c.gap : 0), 0)))
+    const wide = widest(rows)
     if (size <= SMALLEST || ((heightOf(rows, leading) * size) / 100 <= box.h && (wide * size) / 100 <= box.w + 1)) break
     size = Math.max(SMALLEST, size * 0.94)
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -11,6 +11,7 @@ import { createLibrary } from '../server/answer/library.ts'
 import { createSearch } from '../server/answer/search.ts'
 import { saveBlocks } from '../server/blocks.ts'
 import { background } from '../server/gemini.ts'
+import { groupLines } from '../server/recognize/lines.ts'
 import { createApi } from '../server.ts'
 
 const { lines, fill } = corpus()
@@ -194,4 +195,28 @@ test('빈자리가 없으면 쓰지 않는다', () => {
   const box = findSpace('짧은 글', near, 1414, [])
   assert.ok(box.y >= 340 && box.y < 420)
   assert.equal(findSpace('짧은 글', near, 1414, [{ x: 0, y: 0, w: 1000, h: 1414 }]), undefined)
+})
+
+test('방금 써서 아직 읽지 않은 글도 읽고 나서 답한다', async (t) => {
+  const app = start(t, [[plan, { say: '답' }]], { rate: () => 0 })
+  const { db, emit } = app.ctx
+  const sample = JSON.parse(readFileSync(new URL('data/handwriting.json', import.meta.url), 'utf8'))
+  const count = sample.lines[0].words.reduce((n, [, , more]) => n + more, 0)
+  const strokes = sample.strokes.slice(0, count).map(([at, flat], i) => ({
+    id: `s${i}`, page: 'a', at, tool: 'pen', color: '#000000', width: 3,
+    points: Array.from({ length: flat.length / 2 }, (_, k) => [flat[k * 2], flat[k * 2 + 1], 0.5, k * 16]),
+  }))
+  db.prepare("INSERT INTO notes (id, title, createdAt, updatedAt, pages) VALUES ('new', '', 1, 1, ?)").run(JSON.stringify([{ id: 'a', h: 1414 }]))
+  for (const s of strokes) db.prepare("INSERT INTO strokes (id, noteId, page, data) VALUES (?, 'new', 'a', ?)").run(s.id, JSON.stringify(s))
+  emit('items', { noteId: 'new', pageIds: ['a'] })
+  const { outcome } = await app.ask('new/1', { region: { noteId: 'new', pageId: 'a', box: groupLines(strokes).lines[0].box } })
+  assert.equal(outcome.question.replaceAll(' ', ''), sample.lines[0].text.replaceAll(' ', ''))
+})
+
+test('짚으며 같은 말을 되풀이하지 않고, 낱말을 눌렀으면 그 줄도 짚는다', async (t) => {
+  const app = start(t, [[plan, { say: '합성함수의 미분은 안쪽 미분을 곱해요.' }, { show: 'L1', quote: '안쪽 미분을 곱한다', style: 'underline', say: '합성함수의 미분은 안쪽 미분을 곱한다고 해요.' }]])
+  const { box } = lines('calc/4/합성함수의')[0].words[0]
+  const { steps, kinds } = await app.ask('calc/4/합성함수의', { at: { x: box.x + 5, y: box.y + 5 } })
+  assert.equal(kinds, 'say mark')
+  assert.equal(steps[1].region.box.y, box.y)
 })

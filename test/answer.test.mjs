@@ -17,7 +17,7 @@ import { createApi } from '../server.ts'
 const { lines, fill } = corpus()
 
 /** replies: 모델이 차례로 낼 답. 줄은 객체로 적고, {L:경로}는 프롬프트에 나온 그 줄의 번호로 바뀐다. */
-function start(t, replies, { rate = () => 0.9, skim = () => 0 } = {}) {
+function start(t, replies, { rate = () => 0.9, skim = () => 0, sense = {} } = {}) {
   const prompts = []
   const api = createApi(mkdtempSync(join(tmpdir(), 'ai-note-')), { gemini: { fakes: {
     answer: ({ input }) => {
@@ -31,6 +31,7 @@ function start(t, replies, { rate = () => 0.9, skim = () => 0 } = {}) {
       const lines = body.input.split('\n').filter((l) => /^#\d+/.test(l))
       return { answers: Object.fromEntries(lines.map((l, i) => [`s${i}`, { noul: skim(l) }])) }
     },
+    'answer.sense': () => ({ answers: Object.fromEntries(Object.entries({ study: 1, ...sense }).map(([id, noul]) => [id, { noul }])) }),
     'answer.rate': ({ input }) => {
       const body = JSON.parse(input)
       const text = Object.fromEntries(body.input.split('\n').flatMap((l) => { const m = l.match(/^(L\d+): (.*)/); return m ? [[m[1], m[2]]] : [] }))
@@ -288,4 +289,16 @@ test('짚은 글과 똑같은 글자만 있는 줄은 근거로 삼지 않는다
   assert.ok((await app.ask('phys/1', more)).steps.every((s) => s.do === 'say' && !s.refs))
   assert.ok(!/^L\d+: 안녕$/m.test(app.prompts[0]))
   assert.ok((await app.ask('phys/1', { ...more, text: '왜 그래?' })).steps.every((s) => s.do === 'say' && !s.refs))
+})
+
+test('공부 물음이 아닌 글에는 자료를 건네지 않고 말만 한다. 찾아 달라고 하면 찾는다', async (t) => {
+  const show = { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '' }
+  const app = start(t, [[plan, { say: '반가워요.' }, show, { add: '인사' }], [{ ...plan, intent: 'chat' }, { say: '곱해요.' }, show], [plan, { say: '곱해요.' }, show]], { sense: { study: 0.1 } })
+  const greeted = await app.ask('calc/4/합성함수')
+  assert.deepEqual([greeted.kinds, greeted.outcome.quiet, greeted.outcome.intent], ['say', true, 'chat'])
+  assert.ok(!app.prompts[0].includes('[목차]') && !/^## /m.test(app.prompts[0]))
+  const sought = await app.ask('calc/7/여기서부터', { find: true })
+  assert.deepEqual([sought.kinds, sought.outcome.quiet], ['say go mark back', false])
+  // 직접 적은 물음은 거르지 않는다.
+  assert.equal((await app.ask('calc/7', { text: '합성함수 미분 어디 적었지?' })).kinds, 'say go mark back')
 })

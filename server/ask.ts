@@ -20,13 +20,14 @@ const isRegion = (r: any): r is Region =>
 
 function checked(body: any): Ask {
   check(body && isId(body.id) && isRegion(body.region))
-  const { id, region, at, blockIds, text, followUpOf, mode } = body
+  const { id, region, at, blockIds, text, followUpOf, mode, find } = body
   check(Array.isArray(blockIds) && blockIds.length <= 200 && blockIds.every(isId))
   check(at === undefined || (at && Number.isFinite(at.x) && Number.isFinite(at.y)))
   check(text === undefined || (typeof text === 'string' && text.length <= 2000))
   check(followUpOf === undefined || isId(followUpOf))
   check(mode === undefined || mode === 'answer' || mode === 'hint')
-  return { id, region, at, blockIds, text, followUpOf, mode }
+  check(find === undefined || find === true)
+  return { id, region, at, blockIds, text, followUpOf, mode, find }
 }
 
 /** 미리 준비한 답이 있으면 그것을, 없으면 새로 만든 답을 한 줄씩 내보내고 기록한다. */
@@ -42,8 +43,10 @@ async function* run(ctx: Ctx, question: Ask, signal: AbortSignal): AsyncGenerato
   let firstMs: number | null = null
   const steps: Step[] = []
   try {
-    const ready = recall(ctx, question)
-    for await (const step of ready ?? answer(ctx, question, signal)) {
+    const ready = question.find ? undefined : recall(ctx, question)
+    let offer = false as boolean
+    const fresh = async function* () { offer = (yield* answer(ctx, question, signal)).quiet }
+    for await (const step of ready ?? fresh()) {
       if (signal.aborted) return
       if (step.do !== 'status') {
         firstMs ??= Math.round(performance.now() - start)
@@ -53,7 +56,7 @@ async function* run(ctx: Ctx, question: Ask, signal: AbortSignal): AsyncGenerato
     }
     ctx.db.prepare('INSERT OR REPLACE INTO answers (id, noteId, at, ask, steps, prepared, firstMs, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
       question.id, question.region.noteId, Date.now(), JSON.stringify(question), JSON.stringify(steps), ready ? 1 : 0, firstMs, Math.round(performance.now() - start))
-    yield { do: 'done', prepared: !!ready }
+    yield { do: 'done', prepared: !!ready, ...(offer && { offer: 'find' as const }) }
   } catch (error) {
     if (signal.aborted) return
     const code = error instanceof AiError ? error.code : 'bad'

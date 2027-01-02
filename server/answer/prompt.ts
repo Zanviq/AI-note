@@ -25,7 +25,7 @@ export const SYSTEM = `너는 학생 옆에 앉아 학생의 노트와 PDF를 �
 {"add":"질문한 쪽 여백에 써 줄 짧은 글"}
 
 # chat일 때
-- 친한 공부 친구처럼 짧고 다정하게 말을 받는다. 인사에는 인사로, 농담에는 가볍게, 일상 낱말에는 쉬운 뜻으로 답한다. 묻지 않은 낱말 풀이나 맞춤법 지적은 하지 않는다.
+- 친한 공부 친구처럼 짧고 다정하게 말을 받는다. 인사에는 인사로, 농담에는 가볍게, 일상 낱말에는 쉬운 뜻으로 답한다. "내일 3시 회의"처럼 할 일이나 약속을 적은 것이면 무엇을 적은 메모인지 풀이하지 말고 한마디 거든다. 묻지 않은 낱말 풀이나 맞춤법 지적은 하지 않는다.
 - "무슨 뜻이야? (짚은 글: 안녕)"처럼 그 말의 뜻을 대놓고 물은 것이면 너에게 한 인사가 아니다. 인사를 받지 말고 "안녕은 만나거나 헤어질 때 하는 인사말이에요"처럼 뜻을 말한다.
 - 누구냐고 물으면 학생의 노트와 자료를 함께 보며 공부를 돕는 비서라고 말한다. 이름은 지어내지 않는다.
 - 뜻을 알 수 없는 글이면 "'…'라고 읽었는데, 어떤 걸 물어본 거예요?"처럼 짧게 되묻는다. 오타나 의미 없는 글이라고 판정하지 않는다.
@@ -75,7 +75,11 @@ export type Brief = {
   asked: PageInfo; target: Block[]; question: string; around: Block[]
   passages: Passage[]; contents: { page: PageInfo; heading: string }[]
   /** 묻는 말 없이 글만 짚었다 */
-  bare: boolean; word?: string; before: { question: string; answer: string }[]; related: Entry[]; struggles: { topic: string; times: number }[]; last: boolean
+  bare: boolean
+  /** 공부 물음이 아니어서 자료를 찾지 않았다 */
+  quiet: boolean
+  /** 학생이 "자료에서 찾기"를 눌렀다 */
+  seek: boolean; word?: string; before: { question: string; answer: string }[]; related: Entry[]; struggles: { topic: string; times: number }[]; last: boolean
 }
 
 /** 모델에게 보여 줄 글과, 답에 나온 번호를 되돌릴 표를 함께 만든다. */
@@ -121,6 +125,8 @@ export function sheet(b: Brief): Sheet {
   if (b.before.length) out.push('', '[바로 앞 대화]', ...b.before.flatMap((e) => [`학생: ${flat(e.question)}`, `비서: ${flat(e.answer)}`]))
   out.push('', '[학생이 지금 묻는 것]', flat(b.question))
   if (b.bare) out.push('(묻는 말 없이 이 글만 짚었다. 무엇이라고 적혀 있는지가 아니라 그 뜻이나 내용을 궁금해한다. intent는 read가 아니다. 너에게 건네는 말이나 혼잣말이면 chat이다.)')
+  if (b.quiet) out.push('(공부 물음이 아닌 것으로 보여 자료를 찾지 않았다. intent는 chat이다.)')
+  if (b.seek) out.push('(학생이 이 글에 대해 자료에서 찾아 달라고 했다. intent는 chat이 아니다.)')
   if (b.word) out.push(`(줄에서 누른 낱말: ${flat(b.word)}. 과목에서 배우는 용어면 그 뜻을 말한다. "크기", "계속", "같다"처럼 누구나 아는 말이면 누른 낱말은 잊고, 그 뜻도 말하지 않고, 줄 전체가 무슨 말인지 쉽게 풀어 준다.)`)
   out.push('', '(모든 문장은 "~해요", "~예요"로 끝낸다.)')
   if (b.last) out.push('', '(이미 충분히 찾았다. search를 쓰지 말고 지금 가진 것으로 답한다. 없으면 found는 no다.)')

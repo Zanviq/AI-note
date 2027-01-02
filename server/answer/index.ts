@@ -24,6 +24,8 @@ export type Outcome = {
   reads: { noteId: string; pageId: string }[]
   /** 짚은 줄이 질문에 맞을 확률 가운데 가장 낮은 것. 짚은 곳이 없으면 0 */
   confidence: number
+  /** 공부 물음이 아닌 것으로 보고 자료를 찾지 않았는지 */
+  quiet: boolean
   /** 모델이 짚으려 했지만 걸러 낸 것. 평가할 때 본다 */
   dropped: { quote: string; score?: number }[]
 }
@@ -35,6 +37,11 @@ const SKIM_MAX = 120      // 한 번에 훑는 묶음 수
 const CLOSE = 40          // 뜻이 가까운 것 가운데 훑는 수
 const CONTENTS = 60
 const UNSURE = 0.8        // 짚은 글이 이보다 흐리게 읽혔으면 다시 읽는다
+/** 물음이 어떤 것인지 한 번에 묻는 말. 답은 0~1이다. */
+const SENSES = {
+  study: '학생이 누른 글이 공부에 관한 것인가? 과목에서 배우는 말, 공부 내용, 풀이, 그에 대한 물음이면 그렇다. 인사, 혼잣말, 감정, 약속, 낙서면 아니다.',
+}
+type Senses = Partial<Record<keyof typeof SENSES, { noul: number }>>
 const DECISION = 'gemini-decision-2'
 const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
 
@@ -130,6 +137,10 @@ function createEngine(ctx: Ctx) {
       .sort((a, b) => b.score - a.score).slice(0, 6).map(({ passage }) => passage)
   }
 
+  /** 물음의 성격. 찾는 동안 함께 묻고, 늦거나 실패하면 모르는 것으로 둔다. */
+  const sense = (question: string, above: string, signal: AbortSignal): Promise<Senses | undefined> =>
+    within(1500, decide('answer.sense', `[바로 위에 쓴 글]\n${above}\n\n[학생이 누른 글]\n${question}`, SENSES, signal))
+
   /** 보여 준 줄 하나하나가 이 질문에서 짚을 만한 줄인지 확률로 받아 둔다. 답을 쓰는 동안 함께 돈다. */
   const rate = (question: string, { lines }: Sheet, signal: AbortSignal) =>
     decide('answer.rate', `[학생의 질문]\n${question}\n\n[자료]\n${[...lines].map(([id, b]) => `${id}: ${b.text}`).join('\n')}`,
@@ -140,7 +151,7 @@ function createEngine(ctx: Ctx) {
     const state = ctx.gemini.state()
     if (state === 'none' || state === 'key') throw new AiError(state)
     const { noteId, pageId, box } = ask.region
-    const outcome: Outcome = { found: 'failed', intent: '', topic: '', question: '', answer: '', reads: [], confidence: 0, dropped: [] }
+    const outcome: Outcome = { found: 'failed', intent: '', topic: '', question: '', answer: '', reads: [], confidence: 0, quiet: false, dropped: [] }
 
     const pages = library.pages()
     const asked = pages.find((p) => p.noteId === noteId && p.pageId === pageId)
@@ -189,18 +200,24 @@ function createEngine(ctx: Ctx) {
     const context = [question, stuck && lead && `바로 앞에 쓴 것: ${lead}`, before.length && `앞서 물은 것: ${before.at(-1)!.question}`].filter(Boolean).join('\n')
 
     const byWords = search([question, ...(stuck && lead ? [lead] : []), ...before.slice(-1).map((talk) => `${talk.question} ${question}`)], { near: noteId, limit: PASSAGES })
-    const byMeaning = await skim(context, noteId, byWords, signal)
+    const above = own.slice(Math.max(0, first - 4), Math.max(0, first)).map((b) => b.text).join('\n')
+    const sensing = sense(question, above, signal)
+    const skimming = skim(context, noteId, byWords, signal)
+    skimming.catch(() => {}) // 아래에서 기다리지 않을 때도 있다
+    // 물음도 아니고 공부에 관한 것도 아닌 글. 자료를 건네지 않아야 엉뚱한 곳을 짚을 일이 없다.
+    const quiet = outcome.quiet = bare && !ask.find && ((await sensing)?.study?.noul ?? 1) < 0.5
+    const byMeaning = quiet ? [] : await skimming
     signal.throwIfAborted()
     const passages = new Map<string, Passage>()
     const take = (found: Passage[], limit: number) => {
       for (const passage of found) if (passages.size < limit && !(bare && passage.blocks.every(same))) passages.set(passage.blocks[0].id, passage)
     }
     take(byMeaning, PASSAGES)
-    take(byWords, PASSAGES)
+    if (!quiet) take(byWords, PASSAGES)
 
     const titles = new Map<string, { page: PageInfo; heads: string[] }>()
     const heads = new Map<string, number>()
-    for (const { page, blocks } of passagesOf(noteId)) {
+    for (const { page, blocks } of quiet ? [] : passagesOf(noteId)) {
       const key = keyOf(page)
       if (key === keyOf(asked) || (titles.size >= CONTENTS && !titles.has(key))) continue
       const head = blocks[0].text
@@ -233,10 +250,10 @@ function createEngine(ctx: Ctx) {
     let rated: ReturnType<typeof rate> = Promise.resolve(undefined)
     let names = new Map<Block, string>()
     for (let round = 0; ; round++) {
-      const last = round >= SEARCHES
+      const last = quiet || round >= SEARCHES
       const view = sheet({
-        asked, target, around, question: context, word, bare, passages: [...passages.values()], contents, before,
-        related: history.related(question), struggles: history.struggles(), last,
+        asked, target, around, question: context, word, bare, quiet, seek: !!ask.find, passages: [...passages.values()], contents, before,
+        related: quiet ? [] : history.related(question), struggles: quiet ? [] : history.struggles(), last,
       })
       for (const block of view.lines.values()) reads.set(keyOf(block), { noteId: block.noteId, pageId: block.pageId })
       // 낱말을 눌렀으면 그 줄에 뜻이 적혀 있을 수 있다. 그 밖에는 짚은 글 자체가 근거가 되지 않는다.
@@ -263,8 +280,9 @@ function createEngine(ctx: Ctx) {
         }
         if (!planned) {
           planned = true
-          outcome.intent = typeof line.intent === 'string' ? line.intent : 'answer'
+          outcome.intent = quiet ? 'chat' : typeof line.intent === 'string' ? line.intent : 'answer'
           outcome.topic = typeof line.topic === 'string' ? line.topic.slice(0, 60) : ''
+          if (ask.find && outcome.intent === 'chat') outcome.intent = 'answer'
           stay = outcome.intent === 'meaning' && !/왜|까닭|이유/.test(question)
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
           if (outcome.found === 'partial') {

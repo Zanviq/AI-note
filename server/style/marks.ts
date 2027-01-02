@@ -64,11 +64,13 @@ export function sweeping(stroke: Stroke, unit: number) {
 /** 글자 획을 뺀 나머지 획이 어떤 표시이고 어느 글을 가리키는지 찾는다. 글을 가리키지 않는 그림은 넘어간다. */
 export function findMarks(strokes: Stroke[], blocks: Block[]): Mark[] {
   const letters = new Set(blocks.flatMap((b) => b.strokeIds ?? []))
+  // 수식의 넓은 획은 분수의 가로선이나 근호다.
+  const sums = new Set(blocks.flatMap((b) => (b.role === 'formula' || b.latex ? b.strokeIds ?? [] : [])))
   const texts = blocks.filter((b) => b.role !== 'figure' && b.box.w > 0 && b.box.h > 0)
   if (!texts.length) return []
   const tall = (b: Block) => (b.words?.length ? median(b.words.map((w) => w.box.h)) : b.box.h)
   const unit = median(texts.map(tall)) || 30
-  const shapes = strokes.filter((s) => (!letters.has(s.id) || sweeping(s, unit)) && s.points.length && (s as { by?: string }).by !== 'tutor').map((stroke): Shape => {
+  const shapes = strokes.filter((s) => (!letters.has(s.id) || (!sums.has(s.id) && sweeping(s, unit))) && s.points.length && (s as { by?: string }).by !== 'tutor').map((stroke): Shape => {
     const spots = thin(stroke, unit * 0.16)
     return { stroke, box: frame([stroke.points]), spots, length: spots.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - spots[i][0], p[1] - spots[i][1]), 0) }
   })

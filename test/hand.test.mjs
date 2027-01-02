@@ -114,6 +114,8 @@ test('표시를 찾고 학생의 모양으로 다시 그린다', async () => {
   assert.deepEqual(marks.map((m) => [m.style, m.words]).sort(), [['arrow', undefined], ['circle', [1, 2]], ['highlight', [2, 3]], ['star', undefined], ['underline', undefined]])
   // 글자로 읽힌 긴 밑줄도 표시로 본다.
   assert.ok(findMarks(strokes, [block, { ...block, id: 'i', source: 'ink', words: undefined, strokeIds: ['m0'], box: { x: 200, y: 600, w: 100, h: 36 } }]).some((m) => m.style === 'underline'))
+  const sum = { ...block, id: 'f', source: 'ink', role: 'formula', words: undefined, strokeIds: ['m0'], box: { x: 195, y: 100, w: 350, h: 80 } }
+  assert.ok(!findMarks([strokes[0]], [block, sum]).length, '분수의 가로선은 밑줄이 아니다')
   assert.deepEqual([...emphasisOf([block], strokes, marks).get('p')].sort(), ['circle', 'highlight', 'star', 'underline'])
   const { hand, habits } = gather([await learnPage([block], strokes)])
   assert.equal(habits.marks.link.style, 'arrow')

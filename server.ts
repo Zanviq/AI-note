@@ -1,22 +1,15 @@
-import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { readFile, rename, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
+import { createAgent, type AgentOptions } from './server/agent.ts'
+import { HttpError, check, isId } from './server/http.ts'
 
 const MAX_JSON = 20 * 1024 * 1024
 const MAX_FILE = 200 * 1024 * 1024
-
-class HttpError extends Error {
-  status: number
-  constructor(status: number) {
-    super(String(status))
-    this.status = status
-  }
-}
-const check = (ok: unknown, status = 400) => { if (!ok) throw new HttpError(status) }
 
 /**
  * 다른 사이트가 자기 도메인을 이 서버의 주소로 바꿔 노트를 읽는 것(DNS 리바인딩)을 막는다.
@@ -28,7 +21,6 @@ function knownHost(host = '') {
 }
 
 type Check = (v: any) => boolean
-const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v)
 const isFile = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}\.(pdf|png|jpg|webp|gif)$/.test(v)
 const isText = (max: number): Check => (v) => typeof v === 'string' && v.length <= max
 const isTime: Check = (v) => Number.isSafeInteger(v)
@@ -91,16 +83,23 @@ function migrate(db: DatabaseSync) {
   `)
 }
 
+/** 커밋하지 않는 .env에 적은 값(GEMINI_API_KEY 등)을 읽는다. 이미 있는 환경변수가 우선이다. */
+export function loadEnv() {
+  if (existsSync('.env')) process.loadEnvFile('.env')
+}
+
 /** /api/ 요청이면 처리하고 true를 준다. 개발 서버(vite)와 배포 서버가 함께 쓴다. */
-export function createApi(dataDir: string) {
+export function createApi(dataDir: string, options?: AgentOptions) {
   const files = join(dataDir, 'files')
   mkdirSync(files, { recursive: true })
   const db = new DatabaseSync(join(dataDir, 'notes.db'))
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
   migrate(db)
+  const agent = createAgent(db, files, options)
 
   const putItem = db.prepare('INSERT OR REPLACE INTO strokes (id, noteId, page, data) VALUES (?, ?, ?, ?)')
   const dropItem = db.prepare('DELETE FROM strokes WHERE id = ? AND noteId = ?')
+  const pagesOf = db.prepare('SELECT DISTINCT page FROM strokes WHERE noteId = ? AND id IN (SELECT value FROM json_each(?))')
   const touch = db.prepare('UPDATE notes SET updatedAt = ? WHERE id = ?')
 
   /** 정해진 칸만 골라 검사한다. 열 이름이 여기서만 나오므로 SQL에 그대로 써도 된다. */
@@ -126,6 +125,8 @@ export function createApi(dataDir: string) {
     const { add, remove } = body ?? {}
     check(Array.isArray(add) && Array.isArray(remove) && remove.every(isId))
     for (const item of add) check(item && isId(item.id) && isId(item.page) && Object.hasOwn(ITEM, item.tool) && ITEM[item.tool](item))
+    const ids = [...remove, ...add.map((item) => item.id)]
+    const pageIds = new Set([...pagesOf.all(id, JSON.stringify(ids)).map((row) => row.page as string), ...add.map((item) => item.page)])
     db.exec('BEGIN')
     try {
       check(touch.run(Date.now(), id).changes, 404)
@@ -136,7 +137,18 @@ export function createApi(dataDir: string) {
       db.exec('ROLLBACK')
       throw error
     }
+    if (pageIds.size) agent.ctx.emit('items', { noteId: id, pageIds: [...pageIds] })
     return {}
+  }
+
+  /** 노트를 쓴 뒤 비서에게 알린다. 없앤 쪽에서 읽은 글은 버린다. */
+  function noteSaved<T>(id: string, body: any, result: T) {
+    if (result && body.pages) {
+      db.prepare('DELETE FROM blocks WHERE noteId = ? AND pageId NOT IN (SELECT value FROM json_each(?))')
+        .run(id, JSON.stringify(body.pages.map((page: { id: string }) => page.id)))
+    }
+    if (result) agent.ctx.emit('note', { noteId: id })
+    return result
   }
 
   function deleteNote(id: string) {
@@ -159,8 +171,8 @@ export function createApi(dataDir: string) {
     switch ([method, table, id && ':id', part].filter((s) => s !== undefined).join(' ')) {
       case 'GET notes': return db.prepare('SELECT * FROM notes ORDER BY updatedAt DESC').all().map(readNote)
       case 'GET notes :id': return readNote(db.prepare('SELECT * FROM notes WHERE id = ?').get(id))
-      case 'PUT notes :id': return insert('notes', NOTE, id, body)
-      case 'PATCH notes :id': return update('notes', NOTE, id, body)
+      case 'PUT notes :id': return noteSaved(id, body, insert('notes', NOTE, id, body))
+      case 'PATCH notes :id': return noteSaved(id, body, update('notes', NOTE, id, body))
       case 'DELETE notes :id': return deleteNote(id)
       case 'GET notes :id items': {
         const page = url.searchParams.get('page')
@@ -205,7 +217,22 @@ export function createApi(dataDir: string) {
     await pipeline(createReadStream(path), res).catch(() => {}) // 받는 쪽이 도중에 끊은 것
   }
 
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  /** 비서의 창구. 나오는 대로 보내는 답은 한 줄에 JSON 하나씩(NDJSON) 보낸다. */
+  async function agentRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
+    const gone = new AbortController()
+    res.on('close', () => { if (!res.writableFinished) gone.abort() })
+    const result = await agent.route(`${req.method} ${url.pathname.slice('/api/agent/'.length)}`,
+      { query: url.searchParams, body: await readJson(req), signal: gone.signal })
+    if (!result || typeof result !== 'object' || !(Symbol.asyncIterator in result)) return result
+    res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store', 'x-accel-buffering': 'no' }).flushHeaders()
+    for await (const line of result as AsyncIterable<unknown>) {
+      if (gone.signal.aborted) break
+      res.write(`${JSON.stringify(line)}\n`)
+    }
+    res.end()
+  }
+
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     if (!req.url?.startsWith('/api/')) return false
     const reply = (status: number, value: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
@@ -216,16 +243,25 @@ export function createApi(dataDir: string) {
         await file(req, res, url.pathname.slice('/api/files/'.length))
         return true
       }
-      const result = route(req.method!, url, await readJson(req))
+      const result = url.pathname.startsWith('/api/agent/') ? await agentRoute(req, res, url) : route(req.method!, url, await readJson(req))
+      if (res.headersSent) return true
       reply(result === undefined ? 404 : 200, result ?? {})
     } catch (error) {
       // 그사이 지워진 폴더를 가리키는 요청(외래 키 오류)은 다시 보내도 소용없으므로 400이다.
       const status = error instanceof HttpError ? error.status : (error as { errcode?: number }).errcode === 787 ? 400 : 500
       if (status === 500) console.error(error)
-      if (!res.headersSent) reply(status, {})
+      if (res.headersSent) res.destroy() // 보내던 중이면 끊어서 덜 받은 것을 알린다
+      else reply(status, {})
     }
     return true
   }
+  return Object.assign(handle, {
+    agent: agent.ctx,
+    async close() {
+      await agent.close()
+      db.close()
+    },
+  })
 }
 
 const limit = (max: number) => async function* (source: AsyncIterable<Buffer>) {
@@ -256,6 +292,7 @@ const TYPES: Record<string, string> = {
 }
 
 if (import.meta.main) {
+  loadEnv()
   const api = createApi(process.env.DATA_DIR ?? 'data')
   const dist = resolve(import.meta.dirname, 'dist')
   const port = Number(process.env.PORT ?? 3000)

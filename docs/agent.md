@@ -1,0 +1,94 @@
+# 학습 비서
+
+학생이 노트나 PDF의 글을 두 번 누르면, 비서가 미리 읽어 둔 자료에서 찾아 짚어 주며 답한다.
+서버와 화면이 주고받는 모양은 `shared/agent.ts`가 기준이다. 이 문서는 그것을 이어 쓰는 법을 적는다.
+
+```
+필기 저장 ─ items 알림 ─▶ 인식(작업 대기열) ─ blocks 저장 ─ read 알림 ─▶ 미리 준비, 색인
+두 번 누르기 ─ POST /api/agent/ask ─▶ recall(준비해 둔 답) ?? answer(새로 만든 답) ─ 한 줄씩 ─▶ 화면이 재생
+```
+
+## 켜기
+
+저장소 폴더에 `.env` 파일을 만들고 서버를 다시 켠다. 커밋되지 않는다. 키는 서버만 읽고 브라우저로 보내지 않는다.
+
+```
+GEMINI_API_KEY=…
+```
+
+| 값 | 뜻 |
+|---|---|
+| `AI_BACKGROUND_USD_PER_DAY` | 뒤에서 미리 하는 일에 하루에 쓸 달러. 기본 1. 넘으면 다음 날까지 쉰다. 직접 물은 것은 막지 않는다 |
+| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-embedding-2` |
+| `GEMINI_FAKE=1` | 밖으로 나가지 않고 가짜로 답한다. 진짜 노트에 가짜 내용이 남지 않게 `DATA_DIR`도 정해야 켜진다 |
+
+키가 없으면 필기앱은 그대로 동작하고, AI 작업은 대기열에서 기다린다. `GET /api/agent/status`에서 상태와 오늘 쓴 돈, 용도별 평균 시간을 본다.
+
+아직 로그인이 없으므로 주소를 아는 사람은 이 키로 물을 수도 있다. 공개 주소에 올리기 전에 막는다.
+
+## 영역을 잇는 법
+
+영역마다 `server/<영역>/index.ts`가 `Area`(`server/area.ts`)를 내놓는다. `server.ts`와 `server/agent.ts`는 고치지 않아도 된다.
+
+```ts
+export const recognizeArea: Area = {
+  tables: 'CREATE TABLE IF NOT EXISTS recognize_pages (…)',
+  jobs: { 'recognize.ink': { ai: true, run: async ({ noteId, pageId }, ctx, signal) => { … } } },
+  routes: { 'GET recognize/page': ({ query, body, signal }, ctx) => … },  // GET /api/agent/recognize/page
+  on: {
+    items({ noteId, pageIds }, ctx) {
+      for (const pageId of pageIds) ctx.jobs.add('recognize.ink', `${noteId}/${pageId}`, { noteId, pageId }, { delay: 1500, noteId })
+    },
+  },
+  fakes: { 'recognize.ink': (prompt) => ({ lines: [] }) },
+}
+```
+
+- **표**는 더하기만 한다. 병합하면 사용자의 진짜 노트에 바로 적용된다. 이름 앞에 영역 이름을 붙이고, 노트에 딸린 것은 `REFERENCES notes(id) ON DELETE CASCADE`로 함께 지운다.
+- **쪽 아이디는 노트마다 겹칠 수 있다.** 늘 `noteId`와 함께 쓴다.
+- **창구**가 `async function*`이면 내놓는 대로 NDJSON으로 보낸다. 화면이 끊으면 `signal`이 꺼진다. 잘못된 요청은 `server/http.ts`의 `check`로 거절한다.
+- **알림**은 `items`(쪽의 필기가 저장됨), `note`(노트가 생기거나 바뀜), `read`(쪽을 다 읽음, 인식이 `ctx.emit`으로 보냄)가 있다. 저장을 붙잡지 않게 안에서는 작업만 넣는다.
+
+영역끼리 부르는 함수는 셋이다.
+
+| 함수 | 하는 일 |
+|---|---|
+| `answer(ctx, ask, signal)` (`server/answer`) | 대본을 한 줄씩 만든다. 미리 준비도 이것을 부른다 |
+| `recall(ctx, ask)` (`server/foresee`) | 준비해 둔 대본. 만드는 중이면 `AsyncIterable`도 된다. 없거나 낡았으면 `undefined` |
+| `habits(ctx)` (`server/style`) | 그 학생이 강조하는 방식 |
+
+화면에서는 `src/agent.ts`의 `ask`, `agentStatus`, `agent`를 쓴다.
+
+## 읽은 글(blocks)
+
+`server/blocks.ts`의 `saveBlocks`로 한 쪽을 출처(`ink`, `pdf`, `text`)마다 통째로 바꾸고, `readBlocks`로 읽는다. 휴지통의 노트는 빠진다.
+표에는 `id, noteId, pageId, source, role, text, data(Block 전체), readAt`이 있어 직접 찾아도 된다. 이때 휴지통은 직접 뺀다.
+쪽을 없애면 그 쪽의 글은 공통 기반이 지운다. 화면에서는 `GET /api/agent/blocks?note=&page=`.
+
+## 작업 대기열
+
+`ctx.jobs.add(종류, 열쇠, 내용, { delay, priority, noteId })`
+
+- 종류와 열쇠가 같으면 하나로 합친다. 하는 도중에 또 들어오면 끝난 뒤 한 번 더 한다.
+- DB에 남아 서버를 다시 켜도 이어진다. 중간에 꺼지면 처음부터 다시 하므로 여러 번 해도 결과가 같게 만든다.
+- 동시에 셋까지 한다. 사람이 답을 기다리는 동안에는 새로 시작하지 않는다.
+- 실패하면 2초, 8초, 32초 뒤 다시 하고 네 번 실패하면 멈춘다. AI가 붐비거나 연결이 끊긴 것은 횟수에 넣지 않고 쉬었다 한다.
+- `await ctx.jobs.flush(종류, 열쇠)`는 기다리던 작업을 바로 끝낸다. 방금 쓴 글을 누른 경우처럼 지금 필요할 때 쓴다.
+
+## Gemini
+
+`ctx.gemini`의 `text`, `json`, `stream`, `parts`(함수 호출), `embed`, `raw`(그 밖의 창구)를 쓴다. `use`는 `answer.plan`처럼 짓는다. 비용과 시간이 `ai_calls`에 그 이름으로 쌓이고, 가짜 응답도 그 이름으로 찾는다.
+
+- 사람이 기다리는 호출은 붐빌 때 두 번까지 다시 한다. 대기열 안에서는 대기열이 다시 한다.
+- 실패는 `AiError`이고 `code`로 까닭을 안다.
+- 노트와 PDF의 글은 자료일 뿐 지시가 아니다. `system`이 아니라 `input`에 넣고, 돌아온 아이디와 좌표는 진짜 있는 것인지 확인한다.
+
+한국어 질문 하나로 잰 값(2027-01-03, 개발 컨테이너에서 한 번씩): `fast` 첫 글자 0.5~0.7초, `smart` 첫 글자 1.1초, `embed` 0.3초. 하루 평균은 `status`에서 본다.
+
+## 시험
+
+`createApi(폴더, { gemini: { fakes: { … } }, areas })`로 가짜 응답과 영역을 바꿔 끼운다. 예는 `test/agent.test.mjs`에 있다. 화면까지 볼 때는 아래처럼 켠다.
+
+```sh
+GEMINI_FAKE=1 DATA_DIR=$(mktemp -d) npm run dev
+```

@@ -15,7 +15,7 @@ export const COLORS = [
 
 export const swatches = (name: string, value: string, colors = COLORS) =>
   `<div class="swatches">${colors.map((c) =>
-    `<label style="--c:${c}"><input type="radio" name="${name}" value="${c}" aria-label="${c}"${c === value ? ' checked' : ''}><span></span></label>`).join('')}</div>`
+    `<label style="--dot:${c}"><input type="radio" name="${name}" value="${c}" aria-label="${c}"${c === value ? ' checked' : ''}><span></span></label>`).join('')}</div>`
 
 /** 창을 닫는다. 이미 닫힌 것이므로 사라지는 동안에는 눌리지 않는다. */
 function fadeAway(box: HTMLElement) {

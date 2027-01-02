@@ -12,6 +12,7 @@ import { MOVE, between, calm, glide as glideOf, leave } from './motion.ts'
 import { openPdf, type Pdf } from './pdf.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
+import { token } from './tokens.ts'
 import { createToolbar } from './toolbar.ts'
 import { attachTutor } from './tutor/index.ts'
 import { askName, busy, esc, menu } from './ui.ts'
@@ -55,8 +56,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   const on = (page: Page) => items.get(page.id) ?? []
   keepTab(note)
 
-  const css = getComputedStyle(document.documentElement)
-  const ACCENT = css.getPropertyValue('--a').trim(), DESK = css.getPropertyValue('--bg').trim()
+  const INK = token('--ink'), DESK = token('--desk')
   root.innerHTML = `
     <div class="editor">
       <header class="bar">
@@ -254,7 +254,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (tutor.taps.held) drawOnPage(ctx, tutor.taps.held, note.pages.findIndex((p) => p.id === tutor.taps.held!.page), false)
     if (action?.stroke) drawOnPage(ctx, action.stroke, action.page, false)
     const thin = 1.5 / view.s
-    ctx.strokeStyle = ACCENT
+    ctx.strokeStyle = INK
     ctx.lineWidth = thin
     if (action?.kind === 'lasso' || action?.kind === 'ask') {
       toPage(ctx, action.page)
@@ -278,7 +278,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       ctx.setLineDash([thin * 4, thin * 3])
       ctx.strokeRect(box.x, box.y, box.w, box.h)
       ctx.setLineDash([])
-      ctx.fillStyle = ACCENT
+      ctx.fillStyle = INK
       ctx.beginPath()
       ctx.arc(box.x + box.w, box.y + box.h, (7 / view.s) / (shift?.k ?? 1), 0, Math.PI * 2)
       ctx.fill()

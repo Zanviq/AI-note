@@ -6,8 +6,8 @@ import { PAGE_W } from './ink.ts'
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 /** 나타나는 것은 빠르게 시작해 천천히 멎는다. css/tokens.css의 --ease와 같다. */
 export const EASE = 'cubic-bezier(.2, .8, .2, 1)'
-/** 자리를 옮기는 것은 천천히 떠나 천천히 멎는다. */
-export const MOVE = 'cubic-bezier(.45, .05, .2, 1)'
+/** 자리를 옮기는 것은 천천히 떠나 천천히 멎는다. --move와 같다. */
+export const MOVE = 'cubic-bezier(.5, .05, .15, 1)'
 
 /** 손이 물건을 옮길 때의 속도. 출발과 도착이 모두 부드럽고 가운데도 너무 빠르지 않다. */
 export const glide = (k: number) => k ** 3 * (10 - 15 * k + 6 * k * k)

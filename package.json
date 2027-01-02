@@ -12,6 +12,7 @@
   "dependencies": {
     "@cantoo/pdf-lib": "^2.11.1",
     "@fontsource-variable/wanted-sans": "^6.0.1",
+    "katex": "^0.19.8",
     "lucide": "^1.98.0",
     "pdfjs-dist": "^6.5.438",
     "perfect-freehand": "^1.2.3"

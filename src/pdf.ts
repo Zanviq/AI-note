@@ -44,15 +44,18 @@ export async function openPdf(source: string | ArrayBuffer, onReady = () => {}) 
   const ready = new Map<number, { width: number; canvas: HTMLCanvasElement }>()
   const small = new Map<number, Promise<HTMLCanvasElement>>()
   let wanted = new Map<number, number>()
+  /** 곧 볼 쪽. 지금 보는 쪽을 다 그린 뒤에 그린다. */
+  const soon = new Set<number>()
   let busy = false
   let closed = false
 
   async function work() {
     if (busy) return
     busy = true
-    while (wanted.size && !closed) {
-      const [number, width] = wanted.entries().next().value!
+    while ((wanted.size || soon.size) && !closed) {
+      const [number, width] = wanted.size ? wanted.entries().next().value! : [soon.values().next().value!, WIDTHS[1]] as const
       wanted.delete(number)
+      if (soon.delete(number) && ready.has(number) && ready.get(number)!.width >= width) continue
       try {
         const canvas = await render(doc, number, width)
         ready.delete(number)
@@ -97,6 +100,14 @@ export async function openPdf(source: string | ArrayBuffer, onReady = () => {}) 
         queueMicrotask(work)
       }
       return have?.canvas.width ? have.canvas : undefined
+    },
+    /** 지금 가진 그림만 본다. 예약하지 않는다. */
+    peek: (number: number) => (ready.get(number)?.canvas.width ? ready.get(number)!.canvas : undefined),
+    /** 곧 볼 쪽을 미리 그려 둔다. */
+    warm(number: number) {
+      if (number < 1 || number > doc.numPages || ready.has(number)) return
+      soon.add(number)
+      queueMicrotask(work)
     },
     // shortcut: 작은 그림은 문서를 닫을 때까지 모두 둔다(쪽당 약 0.2MB). 수백 쪽 PDF가 흔해지면 버리는 처리를 넣는다.
     thumbnail(number: number) {

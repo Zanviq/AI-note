@@ -1,4 +1,5 @@
 import { getStroke } from 'perfect-freehand'
+import { token } from './tokens.ts'
 
 /** x, y는 쪽 좌표(쪽 폭이 PAGE_W), pressure는 0~1, ms는 획 시작부터의 시간. 나중에 손글씨 인식에 그대로 쓴다. */
 export type Point = [x: number, y: number, pressure: number, ms: number]
@@ -354,6 +355,17 @@ export function drawPaper(ctx: Pick<CanvasRenderingContext2D, 'fillStyle' | 'fil
   if (paper === 'dot') {
     for (let y = RULE; y < h; y += RULE) for (let x = RULE; x < PAGE_W; x += RULE) ctx.fillRect(x - 1.5, y - 1.5, 3, 3)
   }
+}
+
+/** 책상도 종이처럼 희므로 쪽 사이에 얇은 선 하나를 긋는다. 종이가 화면보다 좁으면 쓸 수 있는 곳이 어디까지인지 양옆에도 긋는다. */
+export function drawEdges(ctx: CanvasRenderingContext2D, tops: number[], view: Spot & { s: number }, width: number, dpr: number) {
+  const px = (n: number) => Math.round(n * dpr), line = Math.max(1, px(1))
+  const left = view.x, right = left + PAGE_W * view.s, end = view.y + (tops.at(-1)! - GAP / 2) * view.s
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.fillStyle = token('--line')
+  for (const top of tops.slice(1)) ctx.fillRect(px(left), px(view.y + (top - GAP / 2) * view.s), px(right) - px(left), line)
+  if (right - left > width - 2) return
+  for (const x of [left, right]) ctx.fillRect(px(x), px(view.y), line, px(end) - px(view.y))
 }
 
 export function drawPage(ctx: CanvasRenderingContext2D, page: Page, items: Item[], paper: Paper, pdf?: CanvasImageSource) {

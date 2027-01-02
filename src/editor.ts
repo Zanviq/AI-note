@@ -4,7 +4,7 @@ import { joinTutor } from './hand/join.ts'
 import { teachHand } from './hand/teach.ts'
 import { icon } from './icons.ts'
 import {
-  LINE_HEIGHT, PAGE_H, PAGE_W, bounds, caught, clipTo, drawItem, drawPage, fileUrl, hits, isStroke, onPicture, pageAt, pageTops,
+  LINE_HEIGHT, PAGE_H, PAGE_W, bounds, caught, clipTo, drawEdges, drawItem, drawPage, fileUrl, hits, isStroke, onPicture, pageAt, pageTops,
   shifted, union, within, type Box, type Item, type Page, type Picture, type Point, type Shift, type Spot, type Stroke, type TextBox,
 } from './ink.ts'
 import { foreseeSettings } from './foresee/index.ts'
@@ -56,7 +56,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   const on = (page: Page) => items.get(page.id) ?? []
   keepTab(note)
 
-  const INK = token('--ink'), DESK = token('--desk')
+  const INK = token('--ink'), PAPER = token('--surface')
   root.innerHTML = `
     <div class="editor">
       <header class="bar">
@@ -203,7 +203,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (!loose) view = clampView(view, size, tops.at(-1)!)
     pdf?.begin()
     baseCtx.setTransform(1, 0, 0, 1, 0, 0)
-    baseCtx.fillStyle = DESK
+    baseCtx.fillStyle = PAPER
     baseCtx.fillRect(0, 0, base.width, base.height)
     const hidden = new Set<Item | undefined>(selection?.shift ? selection.items : [])
     hidden.add(editing?.old)
@@ -211,12 +211,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       const top = view.y + tops[i] * view.s
       if (top > size.h || top + page.h * view.s < 0) return
       toPage(baseCtx, i)
-      baseCtx.fillStyle = '#0000001a' // 책상에 놓인 종이의 가장자리와 그림자
-      baseCtx.fillRect(-1 / view.s, -1 / view.s, PAGE_W + 2 / view.s, page.h + 2 / view.s)
-      baseCtx.fillRect(0, 0, PAGE_W, page.h + 3 / view.s)
       drawPage(baseCtx, page, on(page).filter((item) => !hidden.has(item)), note.paper,
         page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
     })
+    drawEdges(baseCtx, tops, view, size.w, dpr)
     showPlace()
     for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
     drawLive()

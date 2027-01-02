@@ -43,7 +43,7 @@ export function flightView(a: View, b: View, k: number, size: Size, end: number)
     return length * s > room ? from - part * (length * s - room) : from + (room - length * s) / 2
   }
   const s = view.s * (1 - back)
-  return { s, x: fit(view.x, 16, size.w - 32, PAGE_W, s), y: fit(view.y, HEAD, size.h - HEAD - 24, end, s) }
+  return { s, x: fit(view.x, 0, size.w, PAGE_W, s), y: fit(view.y, HEAD, size.h - HEAD - 24, end, s) }
 }
 
 /** 지금 모습을 그 자리에 남겨 사라지게 한다. 원래 것은 바로 지우거나 옮겨도 된다. */

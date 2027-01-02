@@ -75,7 +75,7 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
   }
 
   const slider = (name: string, label: string, value: number, min: number, max: number, step: number, unit = '') =>
-    `<label class="slide"><span>${label}<output>${value}${unit}</output></span><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}" data-unit="${unit}" style="--v:${(value - min) / (max - min)}"></label>`
+    `<label class="slide"><span>${label}<output>${value}${unit}</output></span><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}" data-unit="${unit}"></label>`
   const colorRow = (value: string) =>
     `<div class="color"><span>색</span><label class="custom">직접 고르기<input type="color" name="color" value="${value}"></label></div>${swatches('color', value)}`
 
@@ -95,7 +95,6 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
       const input = e.target as HTMLInputElement
       const output = input.closest('label')?.querySelector('output')
       if (output) output.textContent = input.value + (input.dataset.unit ?? '')
-      if (input.type === 'range') input.style.setProperty('--v', String((+input.value - +input.min) / (+input.max - +input.min)))
       if (set(input.name, input)) draw()
       else after()
       update()

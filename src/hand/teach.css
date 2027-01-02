@@ -1,12 +1,12 @@
 .teach { width: min(880px, calc(100vw - 24px)); }
 .teach .guide { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.teach .guide strong { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
-.teach .guide span { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
-.teach .pad { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.teach .guide strong { font-size: var(--t-5); font-weight: 600; letter-spacing: -.01em; }
+.teach .guide span { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.teach .pad { position: relative; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }
 .teach canvas { display: block; width: 100%; aspect-ratio: 1000 / 260; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
-.teach .note { min-height: 1.5em; color: var(--muted); }
+.teach .note { min-height: 1.5em; color: var(--ink-2); }
 .teach .row { display: flex; justify-content: flex-end; gap: 8px; }
-.teach .row button { min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; font-weight: 600; }
-.teach .row .main { border-color: var(--a); background: var(--a); color: var(--on); }
+.teach .row button { min-height: 44px; padding: 0 18px; border: 1px solid var(--edge); border-radius: var(--r-s); font-weight: 500; }
+.teach .row .main { border-color: var(--ink); background: var(--ink); color: var(--surface); }
 .teach .row .danger { margin-right: auto; }
 .teach header span { order: 3; }

@@ -16,7 +16,8 @@ export function createLayer(desk: Desk) {
   const ctx = canvas.getContext('2d')!
   const sums = new Map<Drawn, HTMLElement>()
   const sheets = [...desk.el.children].filter((child) => child instanceof HTMLCanvasElement)
-  sheets.at(-1)!.after(el)
+  if (sheets.length) sheets.at(-1)!.after(el)
+  else desk.el.append(el)
   let tip: { pageId: string; spot: Spot; up: boolean } | null = null
   let blank = true
 

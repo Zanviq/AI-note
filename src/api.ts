@@ -1,3 +1,4 @@
+import type { Sheet } from '../shared/agent.ts'
 import { fileUrl, type Item, type Page, type Paper } from './ink.ts'
 
 export type Note = {
@@ -84,6 +85,12 @@ export const pageItems = (id: string, page: string) => load<Item[]>(`notes/${id}
 /** 획을 뗄 때마다 바뀐 것만 보낸다. */
 export const saveItems = (id: string, add: Item[], remove: Item[]) =>
   save('POST', `notes/${id}/items`, { add, remove: remove.map((item) => item.id) })
+
+/** AI 필기 종이. 필기처럼 한 줄로 세워 저장하고 연결이 끊기면 다시 보낸다. */
+export const listSheets = (note: string) => load<Sheet[]>(`agent/sheet/list?note=${note}`)
+export const saveSheet = (sheet: Sheet) => save('POST', 'agent/sheet/save', sheet)
+export const stateSheet = ({ noteId, id, state, place }: Sheet) => save('POST', 'agent/sheet/state', { noteId, id, state, place })
+export const removeSheet = ({ noteId, id }: Sheet) => save('POST', 'agent/sheet/remove', { noteId, id })
 
 export const listFolders = () => load<Folder[]>('folders')
 export const saveFolder = (folder: Folder) => save('PUT', `folders/${folder.id}`, folder)

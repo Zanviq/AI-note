@@ -14,3 +14,8 @@ export function loadHand(fresh = false): Promise<Hand> {
   }
   return cached.hand
 }
+
+/** 자모를 이만큼은 배워야 학생의 글씨로 보인다. 잘못 읽히는 표본을 뺀 수라, 첫 문장 하나면 넘게 낮게 둔다. */
+const ENOUGH = 6
+/** 학생의 글씨로 쓸 만큼 배웠는지 */
+export const knows = (hand: Hand) => Object.keys(hand.parts).length >= ENOUGH

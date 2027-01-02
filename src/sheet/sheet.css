@@ -1,0 +1,49 @@
+/* AI 필기 종이. 흰 바탕, 먹 테두리, 옅은 그림자. 색은 비서의 그림자에만 비친다. */
+.aisheet, .aisheet-tab, .aisheet-note, .aisheet-drop { color: var(--ink); }
+.aisheet { position: absolute; z-index: 2; left: 0; top: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden; border-radius: var(--r-m); background: var(--surface); box-shadow: var(--halo); transform-origin: 100% 50%; }
+.aisheet[hidden], .aisheet-tab[hidden] { display: none; }
+.aisheet.slides { transition: translate .36s var(--move), width .36s var(--move), height .3s var(--move); }
+.aisheet.held { cursor: grabbing; user-select: none; }
+.aisheet.edge { opacity: .6; }
+.aisheet header { flex: none; display: flex; align-items: center; height: 45px; padding: 0 2px 0 16px; border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; }
+.aisheet.low { border-radius: var(--r-m) var(--r-m) 0 0; }
+.aisheet.low header { cursor: default; }
+/* 비서의 표시: 검은 점과 옅은 빛 */
+.aisheet header i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 9px 5px color-mix(in srgb, var(--glow) 80%, #0000); }
+.aisheet header strong { flex: 1; min-width: 0; margin-left: 13px; overflow: hidden; font-size: var(--t-3); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.aisheet header button { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink-2); }
+.aisheet.busy footer, .aisheet.busy [data-deed=replay], .aisheet.busy [data-more] { display: none; }
+.aisheet-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; }
+.aisheet-page { position: relative; background: radial-gradient(var(--band) .7px, #0000 1.1px) 0 0 / 16px 16px; }
+.aisheet footer { flex: none; display: flex; height: 45px; border-top: 1px solid var(--line); }
+.aisheet footer button { flex: 1; min-height: 44px; font-size: var(--t-2); font-weight: 500; white-space: nowrap; }
+.aisheet footer button + button { border-left: 1px solid var(--line); }
+/* 접은 종이. 보이는 높이는 40, 누르는 곳은 44. 제목은 접은 직후와 손을 올렸을 때만 보인다. */
+.aisheet-tab { position: absolute; z-index: 1; left: 0; top: 0; display: flex; align-items: center; min-width: 44px; height: 44px; padding: 0 12px 0 14px; font-size: var(--t-2); font-weight: 500; white-space: nowrap; }
+.aisheet-tab::before { content: ''; position: absolute; inset: 2px 0 2px 4px; border-radius: var(--r-s) 0 0 var(--r-s); background: var(--surface) radial-gradient(#12131530 .8px, #0000 1.2px) 0 0 / 9px 9px; box-shadow: 0 0 0 1px var(--ink), -3px 4px 18px color-mix(in srgb, var(--glow) 70%, #0000); }
+.aisheet-tab svg { position: relative; flex: none; width: 17px; height: 17px; }
+.aisheet-tab span { position: relative; max-width: 0; overflow: hidden; background: var(--surface); text-overflow: ellipsis; transition: max-width .3s var(--ease), margin .3s var(--ease); }
+.aisheet-tab.named span, .aisheet-tab:focus-visible span { max-width: 180px; margin-left: 7px; }
+/* 좁은 화면에서는 종이가 아래 절반을 쓰므로 설명 단추를 그 위로 올린다. */
+.aisheet ~ .tour, .tour:has(~ .aisheet) { bottom: calc(16px + var(--sheet-low, 0px)); }
+/* 옆으로 치운 것은 쪽을 넘겨도 오른쪽 끝에 남는다. */
+.aisheet-tab.side { display: flex; flex-direction: column; justify-content: center; gap: 6px; width: 44px; height: 128px; padding: 8px 0; }
+.aisheet-tab.side::before { inset: 0 0 0 8px; }
+.aisheet-tab.side svg { flex: none; translate: 5px; }
+.aisheet-tab.side span { max-width: none; max-height: 82px; margin: 0; translate: 5px; font-size: var(--t-1); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; writing-mode: vertical-rl; }
+.aisheet-drop { position: absolute; z-index: 4; inset: 0; overflow: hidden; cursor: copy; touch-action: none; }
+.aisheet-drop canvas { position: absolute; left: 0; top: 0; outline: 1px dashed var(--ink); opacity: .75; }
+.aisheet-drop.busy { cursor: progress; pointer-events: none; }
+.aisheet-drop p, .aisheet-note { position: absolute; z-index: 4; left: 50%; bottom: calc(20px + var(--sheet-low, 0px)); translate: -50%; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 6px 4px 16px; min-height: 48px; border-radius: var(--r-m); background: var(--surface); box-shadow: var(--high); font-size: var(--t-2); white-space: nowrap; }
+.aisheet-note { padding-right: 16px; }
+.aisheet-note:has(button) { padding-right: 6px; }
+.aisheet-drop p button, .aisheet-note button { min-height: 44px; padding: 0 12px; border-radius: var(--r-s); font-weight: 600; }
+@media (hover: hover) {
+  .aisheet button:hover, .aisheet-note button:hover, .aisheet-drop p button:hover { background: var(--hover); }
+  .aisheet-tab:hover span { max-width: 180px; margin-left: 7px; }
+  .aisheet-tab.side:hover span { max-width: none; margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .aisheet.slides, .aisheet-tab span { transition: none; } }
+/* 종이를 편 동안 말풍선은 낮게. 그래야 질문한 줄과 종이를 함께 비켜 선다. */
+:has(> .aisheet:not([hidden])) > .bubble .said { max-height: 166px; }
+@media (max-width: 600px) { :has(> .aisheet:not([hidden])) > .bubble .said { max-height: 118px; } }

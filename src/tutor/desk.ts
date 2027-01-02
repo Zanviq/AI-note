@@ -50,3 +50,16 @@ export function scanPage(desk: Desk, page: Page, only?: Box): Scan | null {
   drawPage(ctx, page, desk.items(page.id).filter((item) => !only || touching(bounds(item), only)), 'blank', image)
   return scanOf(ctx.getImageData(0, 0, small.width, small.height).data, small.width, small.height)
 }
+
+/** 누른 글을 종이에서 오려 낸 그림 */
+export function snapshot(desk: Desk, page: Page, box: Box): string | undefined {
+  const image = page.pdf === undefined ? undefined : desk.picture(page)
+  if (page.pdf !== undefined && !image) return
+  const pad = 10, k = Math.min(2, 640 / (box.w + pad * 2)), sheet = canvas()
+  sheet.width = Math.round((box.w + pad * 2) * k)
+  sheet.height = Math.round((box.h + pad * 2) * k)
+  const ctx = sheet.getContext('2d')!
+  ctx.setTransform(k, 0, 0, k, (pad - box.x) * k, (pad - box.y) * k)
+  drawPage(ctx, page, desk.items(page.id), 'blank', image)
+  return sheet.toDataURL()
+}

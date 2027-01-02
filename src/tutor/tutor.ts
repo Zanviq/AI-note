@@ -6,7 +6,7 @@ import { esc } from '../ui.ts'
 import { fitScale, type View } from '../view.ts'
 import { openBook, type Book } from './book.ts'
 import { createClock, type Clock } from './clock.ts'
-import { scanPage, toScreen, touching, type Desk } from './desk.ts'
+import { scanPage, snapshot, toScreen, touching, type Desk } from './desk.ts'
 import { createFeed, type Feed } from './feed.ts'
 import { handMark, handWrite } from './hand.ts'
 import { createLayer, type Drawn, type Layer } from './layer.ts'
@@ -29,6 +29,10 @@ type Talk = {
   ask: Ask; question: string; where: 'bubble' | 'sidebar'; feed: Feed; cancel: AbortController
   parts: Part[]; drawn: Drawn[]; sources: Source[]; home: Home; earlier: Talk[]; pen: boolean
   state: 'playing' | 'done' | 'failed'; message: string; status: string; toured: boolean; kept: boolean
+  /** 학생이 중단했는지 */
+  halted: boolean
+  /** 누른 글을 그대로 오려 낸 그림. 대화에서 학생의 말풍선이 된다. */
+  clip?: string
 }
 type Ways = (ask: Ask, signal: AbortSignal) => AsyncIterable<AskEvent>
 
@@ -50,7 +54,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   let book: Book | null = null
   const books = new Map<string, Promise<Book | null>>()
 
-  let away = false, flying = false, grabbed = false
+  let away = false, flying = false, grabbed = false, flight = 0
   /** 답을 기다리는 동안 학생이 쓰거나 화면을 옮겼다. 그러면 묻지 않고 화면을 가져가지 않는다. */
   let handsOn = false
   let seen: { view: View; w: number; h: number } | null = null
@@ -67,10 +71,24 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   const side = Object.assign(document.createElement('aside'), { className: 'panel tutor', ariaLabel: '답' })
   const tour = Object.assign(document.createElement('div'), { className: 'tour' })
   bubble.innerHTML = '<div class="grip"></div><div class="said" aria-live="polite"></div><div class="after"></div>'
-  side.innerHTML = '<header><h2>답</h2></header><div class="earlier"></div><div class="said" aria-live="polite"></div><div class="after"></div>'
+  side.innerHTML = `<header><i class="orb"></i><h2>학습 비서</h2></header>
+    <div class="chat"><div class="earlier"></div><div class="asked"></div><div class="said" aria-live="polite"></div><div class="after"></div></div>
+    <form class="composer"><input type="text" aria-label="이어서 물을 말" placeholder="이어서 물어보세요" maxlength="500" autocomplete="off"><button></button></form>`
+  const chat = side.querySelector<HTMLElement>('.chat')!, composer = side.querySelector('form')!
+  /** 비서가 화면을 움직이는 동안 창 둘레에 흐르는 빛 */
+  const aura = Object.assign(document.createElement('div'), { className: 'aura', innerHTML: '<i></i><i></i><i></i><i></i>' })
+  aura.setAttribute('aria-hidden', 'true')
   const closeButton = () => Object.assign(document.createElement('button'), { type: 'button', className: 'icon', ariaLabel: '답 닫기', innerHTML: icon('close'), onclick: close })
   bubble.querySelector('.grip')!.append(closeButton())
   side.querySelector('header')!.append(closeButton())
+  composer.oninput = () => drawComposer()
+  composer.onsubmit = (e) => {
+    e.preventDefault()
+    const input = composer.querySelector('input')!, text = input.value.trim()
+    if (!text) return halt()
+    input.value = ''
+    askMore(text)
+  }
   let place: Place | null = null
   let placedSize = ''
   let dragged: Spot | null = null
@@ -171,7 +189,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   // ---- 움직이기 ----
   /** 화면을 옮긴다. 도중에 학생이 잡으면 그 자리에서 놓고 false를 준다. */
   function fly(d: Desk, target: View): Promise<boolean> {
-    const from = d.view(), to = d.clamp(target), me = turn
+    const from = d.view(), to = d.clamp(target), me = turn, mine = ++flight
     const far = Math.hypot(to.x - from.x, to.y - from.y) + Math.abs(Math.log(to.s / from.s)) * 600
     grabbed = false
     if (far < 1) return Promise.resolve(true)
@@ -184,19 +202,23 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       return Promise.resolve(true)
     }
     flying = true
+    glow()
     const ms = Math.max(280, Math.min(750, 280 + far * 0.22))
     return new Promise((done) => {
       let start = 0
       const step = (now: number) => {
         start ||= now
+        if (mine !== flight) return done(false) // 더 나중에 시작한 이동이 화면을 가져갔다
         if (grabbed || me !== turn || d.busy()) {
           flying = false
+          glow()
           return done(false)
         }
         const k = Math.min(1, (now - start) / ms)
         set(between(from, to, k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2))
         if (k < 1) return requestAnimationFrame(step)
         flying = false
+        glow()
         done(true)
       }
       requestAnimationFrame(step)
@@ -241,6 +263,32 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     live = null
     hidePen()
     await goHome()
+  }
+
+  /** 설명을 그만두고 질문한 곳으로 돌아간다. 받던 답은 뒤에서 마저 받아 두어 다시 볼 수 있다. */
+  function halt() {
+    if (talk?.state !== 'playing') return
+    turn++
+    clock.stop()
+    clock = createClock()
+    clearTimeout(slowTimer)
+    handsOn = false
+    live = null
+    hidePen()
+    talk.state = 'done'
+    talk.halted = true
+    changed(false)
+    goHome()
+  }
+
+  /** 비서가 화면을 쥐고 있을 때만 빛난다. 멈추거나 돌아오면 사라진다. */
+  function glow() {
+    const on = flying || (talk?.state === 'playing' && away && !clock.paused)
+    if (on && !aura.isConnected) {
+      document.body.append(aura)
+      aura.offsetWidth // 처음에도 서서히 켜지게 한다
+    }
+    aura.classList.toggle('on', on)
   }
 
   async function goHome() {
@@ -512,7 +560,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const now = talk!, me = ++turn
     clock.stop()
     clock = createClock()
-    Object.assign(now, { state: 'playing', parts: [], drawn: now.kept ? now.drawn : [], sources: [], message: '', toured: false })
+    Object.assign(now, { state: 'playing', parts: [], drawn: now.kept ? now.drawn : [], sources: [], message: '', toured: false, halted: false })
     stop = 0
     focus = live = null
     away = handsOn = markedHere = false
@@ -595,7 +643,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
 
   function drawAfter(box: HTMLElement) {
     const after = box.querySelector('.after')!
-    const { state, sources, drawn, kept, toured, message } = talk!
+    const { state, sources, drawn, kept, toured, halted, message } = talk!
     if (after.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return // 이어 묻기를 쓰는 중이다
     after.replaceChildren()
     if (state === 'playing') {
@@ -603,11 +651,12 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       const quiet = !talk!.parts.some((p) => box === side || p.stop === stop)
       if (quiet && clock.paused) after.append(Object.assign(document.createElement('p'), { className: 'think', textContent: '잠깐 멈췄어요' }))
       else if (talk!.feed.waiting && !clock.paused) {
-        after.append(Object.assign(document.createElement('p'), { className: 'think', innerHTML: `<i></i><i></i><i></i><span>${esc(talk!.status || (slow ? '자료를 더 찾아보고 있어요' : ''))}</span>`, ariaLabel: '답을 찾는 중' }))
+        after.append(Object.assign(document.createElement('p'), { className: 'think', innerHTML: `<i class="orb"></i><span>${esc(talk!.status || (slow ? '자료를 더 찾아보고 있어요' : '생각하고 있어요'))}</span>`, ariaLabel: '답을 찾는 중' }))
       }
       return
     }
     if (message) after.append(Object.assign(document.createElement('p'), { className: 'oops', textContent: message }))
+    if (halted) after.append(Object.assign(document.createElement('p'), { className: 'think', textContent: '설명을 중단했어요' }))
     // 같은 쪽이면 표시를 그었던 근거를 남긴다. 그래야 단추를 누를 때 다시 짚어 준다.
     const unique = [...sources].sort((a, b) => Number(!a.style) - Number(!b.style)).filter((s, i, all) => s.name && all.findIndex((o) => o.region.pageId === s.region.pageId && o.region.noteId === s.region.noteId) === i)
       .filter((s) => s.region.pageId !== talk!.ask.region.pageId || s.region.noteId !== talk!.ask.region.noteId)
@@ -619,8 +668,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const row = Object.assign(document.createElement('div'), { className: 'acts' })
     if (state === 'failed') row.append(button('다시 묻기', () => { const { ask } = talk!; open({ ...ask, id: newId() }) }, true))
     if (state === 'done') {
-      row.append(button('이어 묻기', () => followUp(after)))
-      if (toured) row.append(button('다시 보기', () => { play() }))
+      if (box === bubble) row.append(button('이어 묻기', () => followUp(after)))
+      if (toured || halted) row.append(button('다시 보기', () => { play() }))
       if (drawn.length && !kept) row.append(button('표시 남기기', keep))
       if (kept) row.append(Object.assign(document.createElement('span'), { textContent: '노트에 남겼어요' }))
     }
@@ -636,8 +685,12 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     tour.dataset.key = key
     tour.replaceChildren()
     if (talk!.state !== 'playing') return tour.append(button('질문한 곳으로', () => { goHome() }, true))
-    if (paused) tour.append(button(away ? '이어서 보기' : '짚어 주는 곳 보기', () => { resume() }, true), button('답만 보기', () => { rush() }))
-    else tour.append(button('멈춤', pause), button('다음', () => clock.skip()), button('답만 보기', () => { rush() }))
+    const small = (name: 'pause' | 'next', label: string, run: () => void) => Object.assign(document.createElement('button'), { type: 'button', className: 'icon', ariaLabel: label, title: label, innerHTML: icon(name), onclick: run })
+    const stopper = button('중단하기', halt)
+    stopper.className = 'halt'
+    stopper.insertAdjacentHTML('afterbegin', icon('stop'))
+    if (paused) tour.append(button(away ? '이어서 보기' : '짚어 주는 곳 보기', () => { resume() }, true), button('답만 보기', () => { rush() }), ...(away ? [stopper] : []))
+    else tour.append(small('pause', '멈춤', pause), small('next', '다음', () => clock.skip()), button('답만 보기', () => { rush() }), stopper)
   }
 
   /** 지금 상태를 화면에 옮긴다. 여러 번 불러도 같다. */
@@ -647,19 +700,39 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (sidebar && !side.isConnected) {
       for (const other of desk.el.parentElement!.querySelectorAll<HTMLElement>('.panel')) other.hidden = true
       desk.el.after(side)
-      side.querySelector('.earlier')!.innerHTML = talk.earlier.map((t) => `<details><summary>${esc(t.question || `앞 답: ${t.parts[0]?.text ?? ''}`)}</summary>${rich(t.parts.map((p) => p.text).join('\n')).html}</details>`).join('')
+      clip()
+      side.querySelector('.earlier')!.innerHTML = talk.earlier.map((t) => `${asked(t)}<div class="said">${rich(t.parts.map((p) => p.text).join('\n')).html}</div>`).join('')
+      side.querySelector('.asked')!.innerHTML = asked(talk)
     }
     if (!sidebar) side.remove()
     bubble.hidden = sidebar
     const box = sidebar ? side : bubble
     drawSaid(box, sidebar || !away)
     drawAfter(box)
+    if (sidebar) drawComposer()
     bubble.classList.toggle('mute', !bubble.querySelector('.part:not([hidden]), .after > *'))
-    if (sidebar && talk.state === 'playing') side.scrollTo({ top: side.scrollHeight, behavior: calm() ? 'auto' : 'smooth' })
+    const turned = chat.dataset.state !== talk.state // 다 끝나 근거와 단추가 생길 때도 끝까지 내린다
+    chat.dataset.state = talk.state
+    if (sidebar && (turned || talk.state === 'playing')) chat.scrollTo({ top: chat.scrollHeight, behavior: calm() ? 'auto' : 'smooth' })
     box.classList.toggle('held', clock.paused)
     drawTour()
+    glow()
     placeIt()
     paint()
+  }
+
+  const asked = (t: Talk) => (t.question ? `<p class="ask">${esc(t.question)}</p>` : t.clip ? `<p class="ask clip"><img src="${t.clip}" alt="누른 글"></p>` : '')
+  /** 대화에 보일 질문. 직접 쓴 말이 없으면 누른 글을 오려 온다. */
+  function clip() {
+    const page = desk && talk && !talk.question && !talk.clip && pageOf(desk, talk.ask.region.pageId)
+    if (page) talk!.clip = snapshot(desk!, page, talk!.ask.region.box)
+  }
+  function drawComposer() {
+    const send = composer.querySelector('button')!, stops = talk?.state === 'playing' && !composer.querySelector('input')!.value.trim()
+    const label = stops ? '중단하기' : '묻기'
+    if (send.ariaLabel === label) return
+    send.ariaLabel = send.title = label
+    send.innerHTML = icon(stops ? 'stop' : 'send')
   }
 
   const meets = (a: Region, b: Region) => a.noteId === b.noteId && a.pageId === b.pageId && touching(a.box, b.box)
@@ -743,15 +816,19 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     look()
   }
 
+  function askMore(text: string) {
+    if (talk) open({ id: newId(), region: talk.ask.region, blockIds: talk.ask.blockIds, text, followUpOf: talk.ask.id })
+  }
+
   function followUp(after: Element) {
-    const form = document.createElement('form')
-    form.innerHTML = `<input type="text" aria-label="이어서 물을 말" placeholder="이어서 물어보세요" maxlength="500" autocomplete="off"><button class="primary">묻기</button>`
+    const form = Object.assign(document.createElement('form'), { className: 'composer' })
+    form.innerHTML = `<input type="text" aria-label="이어서 물을 말" placeholder="이어서 물어보세요" maxlength="500" autocomplete="off"><button aria-label="묻기">${icon('send')}</button>`
     form.onsubmit = (e) => {
       e.preventDefault()
       const text = form.querySelector('input')!.value.trim()
       if (!text || !talk) return
       form.querySelector('input')!.blur()
-      open({ id: newId(), region: talk.ask.region, blockIds: talk.ask.blockIds, text, followUpOf: talk.ask.id })
+      askMore(text)
     }
     after.querySelector('.acts')!.replaceWith(form)
     form.querySelector('input')!.focus({ preventScroll: true })
@@ -806,7 +883,9 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       job.then((b) => b?.close())
     }
     away = flying = false
+    flight++
     cover = null
+    glow()
   }
 
   function close() {
@@ -814,6 +893,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     end()
     talk = null
     stage = null
+    glow()
     layer?.close()
     layer = null
     bubble.remove()
@@ -824,6 +904,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
 
   function open(ask: Ask, { question = ask.text ?? '', pen = false } = {}) {
     if (!desk || desk.note.id !== ask.region.noteId || desk.top(ask.region.pageId) === undefined) return
+    clip()
     const before = ask.followUpOf && talk?.ask.id === ask.followUpOf ? talk : null
     const where = before?.where ?? 'bubble'
     if (talk) end()
@@ -831,7 +912,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const cancel = new AbortController()
     talk = {
       ask, question, where, cancel, pen, parts: [], drawn: [], sources: [], home: homeOf(desk), earlier: before ? [...before.earlier, before] : [],
-      state: 'playing', message: '', status: '', toured: false, kept: false, feed: null!,
+      state: 'playing', message: '', status: '', toured: false, kept: false, halted: false, feed: null!,
     }
     talk.feed = createFeed(source(ask, cancel.signal), { step: prepare, end: () => look() })
     if (before && side.isConnected) side.remove() // 앞 질문을 접어 다시 그린다
@@ -874,7 +955,9 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
         if (away && talk) next.setView(homeView(next, talk.home)) // 다시 열면 짚던 곳이 아니라 질문한 곳이 보인다
         live = null
         closeBook()
-        away = false
+        away = flying = false
+        flight++
+        glow()
         stop = 0
         layer?.close()
         layer = stage = desk = null

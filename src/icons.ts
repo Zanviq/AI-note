@@ -1,12 +1,13 @@
 import {
-  ArrowDownWideNarrow, ChevronDown, ChevronLeft, ChevronUp, Clock, Ellipsis, Eraser, FilePlus, Files, FileText, Folder, FolderPlus, Image, Lasso, Minus, Notebook, NotebookPen,
-  PanelRight, Plus, Pointer, Redo2, Search, Star, Trash, Type, Undo2, X, Zap,
+  ArrowDownWideNarrow, ArrowUp, ChevronDown, ChevronLeft, ChevronUp, Clock, Ellipsis, Eraser, FilePlus, Files, FileText, Folder, FolderPlus, Image, Lasso, Minus, Notebook, NotebookPen,
+  PanelRight, Pause, Plus, Pointer, Redo2, Search, SkipForward, Square, Star, Trash, Type, Undo2, X, Zap,
 } from 'lucide'
 
 const shapes = {
   back: ChevronLeft, close: X, plus: Plus, minus: Minus, up: ChevronUp, down: ChevronDown, more: Ellipsis, finger: Pointer, undo: Undo2, redo: Redo2, pages: PanelRight, text: Type,
   image: Image, lasso: Lasso, trash: Trash, note: Notebook, newNote: NotebookPen, pdf: FileText, newPdf: FilePlus, folder: Folder,
   eraser: Eraser, search: Search, newFolder: FolderPlus, docs: Files, clock: Clock, quick: Zap, sort: ArrowDownWideNarrow, star: Star,
+  send: ArrowUp, stop: Square, pause: Pause, next: SkipForward,
 }
 export type IconName = keyof typeof shapes
 

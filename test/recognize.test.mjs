@@ -66,6 +66,18 @@ test('아랫줄이 바짝 붙어 있어도 낱말에 그은 밑줄은 글자에 
   assert.deepEqual([lines.map((l) => l.strokes.length), marks.map((m) => m.id)], [[12, 12], ['under']])
 })
 
+test('톡톡 두드린 점은 글자에 섞지 않고, 글에 찍은 점은 남긴다', () => {
+  const { box } = groupLines(strokes).lines[2]
+  const last = Math.max(...strokes.map((s) => s.at)) + 60_000
+  const dot = (id, x, y, at) => pen(id, [[x, y]], at)
+  const x = box.x + box.w / 2, y = box.y + box.h + 4
+  const taps = [dot('t1', x, y, last), dot('t2', x, y, last + 150), dot('t3', x + 9, y - 12, last + 1400)]
+  // 글자에 이어 찍은 쌍점과 마침표
+  const real = [pen('l', [[box.x + box.w + 12, box.y], [box.x + box.w + 12, box.y + box.h]], last + 20_000), dot('c1', box.x + box.w + 24, box.y + 8, last + 20_100), dot('c2', box.x + box.w + 24, box.y + box.h - 4, last + 20_250)]
+  const ids = groupLines([...strokes, ...taps, ...real]).lines.flatMap((l) => l.strokes.map((s) => s.id))
+  assert.deepEqual(ids.filter((id) => /^[tlc]/.test(id)).sort(), ['c1', 'c2', 'l'])
+})
+
 test('분수는 한 줄로 읽는다', () => {
   const digit = (id, x, y, at) => pen(id, [[x, y], [x + 14, y], [x + 4, y + 26]], at)
   const { lines, marks } = groupLines([digit('a', 100, 100, 1), pen('bar', [[90, 134], [130, 134]], 2), digit('b', 101, 142, 3), digit('c', 150, 121, 4), digit('d', 172, 121, 5)])
@@ -108,6 +120,28 @@ test('Gemini가 다시 읽은 글로 바꾸고, 엉뚱한 줄 번호는 버린�
   await ctx.jobs.flush('recognize.page', 'n/a')
   await ctx.jobs.flush('recognize.ai', 'n/a')
   assert.equal(calls, 1)
+})
+
+test('쓴 그대로의 글과 쓰려던 글을 나눠 두고, 톡톡 두드려도 다시 읽지 않는다', async (t) => {
+  let calls = 0
+  const { ctx, insert, save, blocks } = start(t, {
+    'recognize.ink': ({ input }) => {
+      calls++
+      return Array.from({ length: Number(input[1].text.match(/\d+/)[0]) }, (_, i) => ({ n: i + 1, text: '너눈 누구야', meant: i ? '너눈누구야' : '너는 누구야', role: 'question', sure: 0.9 }))
+    },
+  })
+  insert('n', note(null, [{ id: 'a', h: 1414 }]))
+  save(strokes)
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  await ctx.jobs.flush('recognize.ai', 'n/a')
+  const [first, second] = blocks()
+  assert.deepEqual([first.text, first.meant, second.text, second.meant], ['너눈 누구야', '너는 누구야', '너눈 누구야', undefined])
+  const { box } = first
+  save([0, 150].map((ms, i) => pen(`t${i}`, [[box.x + 30, box.y + 20]], 1e12 + ms)))
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  await ctx.jobs.flush('recognize.ai', 'n/a')
+  assert.equal(calls, 1)
+  assert.equal(blocks()[0].text, '너눈 누구야')
 })
 
 test('Gemini가 한 줄을 거절해도 나머지 줄은 읽는다', async (t) => {

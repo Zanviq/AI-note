@@ -13,7 +13,10 @@ export type Block = Region & {
   id: string
   source: Source
   role: Role
+  /** 쓴 그대로. 틀리게 쓴 글자도 고치지 않는다. */
   text: string
+  /** 잘못 쓴 것이 뚜렷할 때만, 쓰려던 것으로 보이는 글 */
+  meant?: string
   latex?: string
   /** 0~1 */
   confidence: number

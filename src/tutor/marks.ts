@@ -1,9 +1,14 @@
 import { PAGE_W, type Box, type Point, type Stroke } from '../ink.ts'
+import { token } from '../tokens.ts'
 import type { MarkStyle } from '../../shared/agent.ts'
 
-/** 비서의 펜 색. 학생이 흔히 쓰는 검정, 빨강과 구분된다. 어두운 바탕에서는 밝은 쪽을 쓴다. */
-export const TUTOR_INK = '#2746c9', TUTOR_LIGHT = '#8fb4ff'
-const YELLOW = '#ffdf3d'
+/** 비서가 종이에 쓰고 긋는 연필색. 학생의 먹과 구분된다. 어두운 바탕에서는 밝은 쪽을 쓴다. */
+export const pencil = (dark = false) => token(dark ? '--pencil-light' : '--pencil')
+/** 글 위에 까는 회색 띠. 획은 색과 진하기를 따로 저장하므로 --band(#rrggbbaa)를 둘로 나눈다. */
+function band(dark: boolean) {
+  const value = token('--band')
+  return dark ? { color: pencil(true), opacity: 0.25 } : { color: value.slice(0, 7), opacity: parseInt(value.slice(7) || 'ff', 16) / 255 }
+}
 /** 이보다 높으면 여러 줄로 보고, 밑줄 대신 왼쪽에 세로줄을 긋는다. */
 const TALL = 90
 
@@ -78,8 +83,8 @@ export function markStrokes(style: MarkStyle, box: Box, page: { id: string; h: n
     })
     return {
       id: '', page: page.id, at: i - all.length, tool: marker ? 'marker' : 'pen', by: 'tutor', points,
-      ...(marker ? { kind: 'chisel', color: YELLOW, width: Math.min(60, (box.h / rows) * 0.95 + 6), opacity: dark ? 0.4 : 0.55 }
-        : { color: dark ? TUTOR_LIGHT : TUTOR_INK, width: 4.5, opacity: 1 }),
+      ...(marker ? { kind: 'chisel', ...band(dark), width: Math.min(60, (box.h / rows) * 0.95 + 6) }
+        : { color: pencil(dark), width: 4.5, opacity: 1 }),
     }
   })
 }

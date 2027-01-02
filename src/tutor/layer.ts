@@ -4,7 +4,7 @@ import { toScreen, type Desk } from './desk.ts'
 /** 비서가 그린 것 하나. 노트의 획과 따로 두고, 남기기를 눌러야 노트에 들어간다. */
 export type Drawn = { noteId: string; pageId: string; item: Item; dark: boolean; tex?: string; shown?: number; /** 글자 상자를 여기까지만 보인다 */ cut?: { row: number; w: number } }
 
-const PEN = `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><g stroke="#fff" stroke-width="3" paint-order="stroke"><path d="M3 61 9 42 45 6a7 7 0 0 1 10 0l3 3a7 7 0 0 1 0 10L22 55Z" fill="var(--a)"/></g><path d="m39 12 13 13 6-6a7 7 0 0 0 0-10l-3-3a7 7 0 0 0-10 0Z" fill="var(--b)"/><path d="M3 61 9 42l13 13Z" fill="#fff" stroke="var(--a)" stroke-width="2.5" stroke-linejoin="round"/><path d="m3 61 2.4-7.6L10.600 58.600Z" fill="var(--t)"/></svg>`
+const PEN = `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><g stroke="var(--surface)" stroke-width="3" paint-order="stroke"><path d="M3 61 9 42 45 6a7 7 0 0 1 10 0l3 3a7 7 0 0 1 0 10L22 55Z" fill="var(--ink)"/></g><path d="m39 12 13 13 6-6a7 7 0 0 0 0-10l-3-3a7 7 0 0 0-10 0Z" fill="var(--ink-2)"/><path d="M3 61 9 42l13 13Z" fill="var(--surface)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/><path d="m3 61 2.4-7.6L10.600 58.600Z" fill="var(--pencil)"/></svg>`
 
 /** 종이 위에 덮는 투명한 판. 누르는 것은 모두 아래로 지나가므로 필기를 막지 않는다. */
 export function createLayer(desk: Desk) {

@@ -12,7 +12,7 @@ import { scanPage, snapshot, toScreen, touching, type Desk } from './desk.ts'
 import { createFeed, type Feed } from './feed.ts'
 import { handMark, handMeasure, handWrite } from './hand.ts'
 import { createLayer, type Drawn, type Layer } from './layer.ts'
-import { TUTOR_INK, TUTOR_LIGHT, inkTime, markStrokes } from './marks.ts'
+import { inkTime, markStrokes, pencil } from './marks.ts'
 import { CLEAR, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
 import { hasTex, needTex, rich, tex } from './rich.ts'
 import { createScribe } from './scribe.ts'
@@ -435,7 +435,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (step.latex || hasTex(step.text)) await needTex()
     const flow = !step.latex && hasTex(step.text)
     const scan = scanPage(on, page)
-    const text: TextBox = { id: '', page: page.id, at: 0, tool: 'text', by: 'tutor', text: step.text, x: 0, y: 0, w: 0, size: 24, color: TUTOR_INK }
+    const text: TextBox = { id: '', page: page.id, at: 0, tool: 'text', by: 'tutor', text: step.text, x: 0, y: 0, w: 0, size: 24, color: pencil() }
     const sum = step.latex ? tex(step.latex) : flow ? rich(step.text).html : undefined
     const measure = (w: number, size: number) => (sum ? sizeOfSum(sum, size, flow ? w : 0) : layout({ ...text, w, size }))
     const near = focus?.pageId === page.id ? focus.box : step.region.box
@@ -456,7 +456,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const strokes = !own ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
     if (me !== turn) return
     if (strokes) return scribble(on, page, strokes, writingTime(step.text), dark).then(wrote)
-    const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: dark ? TUTOR_LIGHT : TUTOR_INK }
+    const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: pencil(dark) }
     const base = { noteId: on.note.id, pageId: page.id, dark, tex: sum }
     const { lines } = layout(item), length = [...item.text].length, row = item.size * LINE_HEIGHT
     const widths = lines.map((l) => widthOf(l, item.size)), all = widths.reduce((n, w) => n + w, 0)
@@ -715,6 +715,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const row = Object.assign(document.createElement('div'), { className: 'acts' })
     if (state === 'failed') row.append(button('다시 묻기', () => { const { ask } = talk!; open({ ...ask, id: newId() }) }, true))
     if (state === 'done') {
+      if (talk!.feed.offer === 'find') row.append(button('자료에서 찾기', () => { const { ask, question, pen } = talk!; open({ ...ask, id: newId(), find: true }, { question, pen }) }))
       if (box === bubble) row.append(button('이어 묻기', () => followUp(after)))
       if (toured || halted) row.append(button('다시 보기', () => { play() }))
       if (drawn.length && !kept) row.append(button('표시 남기기', keep))

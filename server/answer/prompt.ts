@@ -99,6 +99,7 @@ export function sheet(b: Brief): Sheet {
   if (b.before.length) out.push('', '[바로 앞 대화]', ...b.before.flatMap((e) => [`학생: ${flat(e.question)}`, `비서: ${flat(e.answer)}`]))
   out.push('', '[학생이 지금 묻는 것]', flat(b.question))
   if (b.word) out.push(`(줄에서 누른 낱말: ${flat(b.word)})`)
+  out.push('', '(모든 문장은 "~해요", "~예요"로 끝낸다.)')
   if (b.last) out.push('', '(이미 충분히 찾았다. search를 쓰지 말고 지금 가진 것으로 답한다. 없으면 found는 no다.)')
   return { lines, pages, text: out.join('\n') }
 }

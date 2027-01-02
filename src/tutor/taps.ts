@@ -1,12 +1,14 @@
 import type { Spot } from '../ink.ts'
 
-/** 펜이 닿았다 떨어진 한 번. travel은 그동안 가장 멀리 벗어난 거리(화면 px), from과 to는 시각(ms) */
-export type Touch = Spot & { from: number; to: number; travel: number }
+/** 펜이 닿았다 떨어진 한 번. travel은 그동안 가장 멀리 벗어난 거리(화면 px), from과 to는 시각(ms), mouse는 마우스나 터치패드인지 */
+export type Touch = Spot & { from: number; to: number; travel: number; mouse?: boolean }
 
 /** 이보다 오래 누르거나 많이 움직이면 글씨다. */
-const TAP_MS = 220, TAP_MOVE = 6
+const TAP_MS = 260, TAP_MOVE = 6
 /** 두 번째 톡까지 기다리는 시간과 거리. 점 하나를 찍으면 이만큼 늦게 저장될 뿐 화면에는 바로 보인다. */
-export const PAIR_MS = 320
+export const PAIR_MS = 380
+/** 마우스와 터치패드는 단추를 누르는 데 오래 걸리고, 윈도우의 더블 클릭은 0.5초까지 기다린다. */
+const MOUSE_TAP_MS = 450, MOUSE_PAIR_MS = 520
 const PAIR_PX = 16
 /** 두 점이 이보다 떨어져 있으면 글 바로 위를 누른 것일 때만 톡톡이다. 글 옆이면 쌍점이나 말줄임표를 찍는 중이다. */
 const LOOSE_PX = 7
@@ -35,6 +37,7 @@ export function createTaps<Ink>(on: {
   let asked: { touch: Touch; inks: Ink[] } | null = null
   let wrote: { spot: Spot; at: number } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
+  const pairMs = (touch: Touch) => (touch.mouse ? MOUSE_PAIR_MS : PAIR_MS)
 
   function flush() {
     clearTimeout(timer)
@@ -48,12 +51,12 @@ export function createTaps<Ink>(on: {
     get held() { return first?.ink },
     flush,
     down(spot: Spot, at: number) {
-      if (first && (at - first.touch.to > PAIR_MS || far(first.touch, spot) > PAIR_PX)) flush()
+      if (first && (at - first.touch.to > pairMs(first.touch) || far(first.touch, spot) > PAIR_PX)) flush()
       clearTimeout(timer) // 두 번째가 닿아 있는 동안에는 정하지 않는다
     },
     /** true면 가져갔으니 편집기는 이 획을 저장하지 않는다. */
     up(touch: Touch, ink?: Ink): boolean {
-      const tap = touch.to - touch.from <= TAP_MS && touch.travel <= TAP_MOVE
+      const tap = touch.to - touch.from <= (touch.mouse ? MOUSE_TAP_MS : TAP_MS) && touch.travel <= TAP_MOVE
       if (asked && touch.from - asked.touch.to <= MORE_MS && far(asked.touch, touch) <= MORE_PX) {
         if (tap && far(asked.touch, touch) <= SAME_PX) {
           asked.touch = touch // 같은 자리를 세 번 눌러도 점을 남기지 않는다
@@ -90,7 +93,7 @@ export function createTaps<Ink>(on: {
         return false
       }
       first = { touch, ink }
-      timer = setTimeout(flush, PAIR_MS)
+      timer = setTimeout(flush, pairMs(touch))
       return ink !== undefined
     },
   }

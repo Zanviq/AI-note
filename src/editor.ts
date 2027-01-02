@@ -21,7 +21,7 @@ type Change = { add: Item[]; remove: Item[] }
 type Action = {
   id: number
   type: string
-  kind: 'draw' | 'erase' | 'lasso' | 'text' | 'move' | 'scale' | 'none'
+  kind: 'draw' | 'erase' | 'lasso' | 'text' | 'move' | 'scale' | 'ask' | 'none'
   page: number
   start: Spot
   spot: Spot
@@ -112,6 +112,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   let selection: Selection | null = null
   let editing: { box: TextBox; old?: TextBox; area: HTMLTextAreaElement } | null = null
   let lastPen = -Infinity
+  let lastDot = { spot: { x: 0, y: 0 }, at: -Infinity }
   let speed = { x: 0, y: 0, at: 0 }
   let pdf: Pdf | undefined
   let closed = false
@@ -125,6 +126,8 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     change() {
       tutor.taps.flush()
       if (bar.tools.active !== 'lasso') select(null)
+      paper.classList.toggle('asking', bar.tools.active === 'ask')
+      tutor.hint(bar.tools.active === 'ask' ? '궁금한 글을 한 번 누르거나 둘러 그려 보세요.' : '')
       commitText()
       redraw()
     },
@@ -215,7 +218,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     const thin = 1.5 / view.s
     ctx.strokeStyle = ACCENT
     ctx.lineWidth = thin
-    if (action?.kind === 'lasso') {
+    if (action?.kind === 'lasso' || action?.kind === 'ask') {
       toPage(ctx, action.page)
       ctx.setLineDash([thin * 4, thin * 3])
       ctx.beginPath()
@@ -436,8 +439,8 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     }
     if (page < 0) return
     if (used === 'text') a.kind = 'text'
-    if (used === 'lasso') {
-      a.kind = 'lasso'
+    if (used === 'lasso' || used === 'ask') {
+      a.kind = used
       a.loop = [onPage(spot, page)]
     }
     if (used !== 'pen') return
@@ -472,7 +475,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
         a.stroke.points.push(pointOf(part, a))
       }
       if (a.kind === 'erase') erase(a, a.spot, spot)
-      if (a.kind === 'lasso') a.loop.push(onPage(spot, a.page))
+      if (a.kind === 'lasso' || a.kind === 'ask') a.loop.push(onPage(spot, a.page))
       a.spot = spot
       a.travel = Math.max(a.travel, Math.hypot(spot.x - a.start.x, spot.y - a.start.y))
     }
@@ -503,7 +506,13 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   function tapped(a: Action, at: number) {
     if (!a.stroke && a.kind !== 'lasso' && a.kind !== 'move') return false
     tutor.pen(a.type)
-    return tutor.taps.up({ ...a.start, from: a.startedAt, to: at, travel: a.travel }, a.stroke)
+    const taken = tutor.taps.up({ ...a.start, from: a.startedAt, to: at, travel: a.travel, mouse: a.type === 'mouse' }, a.stroke)
+    // 마우스로 빈 곳을 더블 클릭했으면 점만 남으므로 어디를 눌러야 하는지 알린다.
+    if (a.type === 'mouse' && a.travel < 4) {
+      if (!taken && at - lastDot.at < 600 && Math.hypot(a.start.x - lastDot.spot.x, a.start.y - lastDot.spot.y) < 4) tutor.hint('물어보려면 글이나 손글씨 위를 눌러 주세요.')
+      lastDot = { spot: a.start, at }
+    }
+    return taken
   }
 
   /** at은 뗀 시각. 없으면 떼지 않고 끝난 것이다. */
@@ -521,6 +530,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (a.stroke && !discard) commit({ add: [a.stroke], remove: [] })
     if (a.erased.length) commit({ add: [], remove: a.erased })
     if (a.kind === 'text' && !moved && !discard) tap(a.page, a.spot)
+    if (a.kind === 'ask' && at !== undefined && !discard) {
+      tutor.pen(a.type)
+      tutor.askAt(a.travel > TAP ? a.loop : [a.loop[0]], note.pages[a.page].id)
+    }
     if (a.kind === 'lasso' && !discard) {
       const loop = union(a.loop.map((p) => ({ ...p, w: 0, h: 0 })))
       if (Math.max(loop.w, loop.h) * view.s < TAP) tap(a.page, a.spot)
@@ -592,7 +605,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if ((action && action.type !== 'touch') || e.timeStamp - lastPen < PALM_MS) return
     live.setPointerCapture(e.pointerId)
     const spot = spotOf(e)
-    if ((tools.finger || grab(spot)) && !action && !touches.size) return begin(e)
+    if ((tools.finger || tools.active === 'ask' || grab(spot)) && !action && !touches.size) return begin(e)
     if (action) {
       touches.set(action.id, action.spot)
       finish(true)

@@ -4,7 +4,7 @@ import { COLORS, popup, swatches } from './ui.ts'
 
 export type Pen = { tool: 'pen' | 'marker'; kind?: Kind; color: string; width: number; opacity: number; straight: boolean }
 export type Tools = {
-  active: 'pen' | 'eraser' | 'text' | 'lasso'
+  active: 'pen' | 'eraser' | 'text' | 'lasso' | 'ask'
   pens: Pen[]
   index: number
   eraser: number
@@ -68,6 +68,7 @@ function penIcon(p: Pen) {
 
 export function createToolbar(host: HTMLElement, on: { change: () => void; image: () => void; clearPage: () => void }) {
   const tools: Tools = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tools') ?? '{}') }
+  if (tools.active === 'ask') tools.active = 'pen' // 노트를 열면 바로 쓸 수 있어야 한다
   let close = () => {}
 
   function update() {
@@ -81,6 +82,7 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
     const tool = (name: 'eraser' | 'text' | 'lasso', label: string) =>
       `<button type="button" class="icon" data-tool="${name}" aria-label="${label}" title="${label}" aria-pressed="${tools.active === name}">${icon(name)}</button>`
     host.innerHTML = `
+      <button type="button" class="icon ask" data-tool="ask" title="글을 누르거나 둘러서 물어보기" aria-pressed="${tools.active === 'ask'}">${icon('ask')}물어보기</button>
       <button type="button" class="icon" data-do="finger" aria-label="손가락으로도 쓰기" title="손가락으로도 쓰기" aria-pressed="${tools.finger}">${icon('finger')}</button>
       <i></i>
       ${tools.pens.map((p, i) => `
@@ -178,6 +180,7 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
         return input.type === 'radio'
       }),
     lasso: () => {},
+    ask: () => {},
   }
 
   host.onclick = (e) => {
@@ -191,9 +194,9 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
       update()
       if (again) penSettings(index) // 고른 펜을 한 번 더 누르면 설정
     } else if (d.tool) {
-      const name = d.tool as 'eraser' | 'text' | 'lasso'
+      const name = d.tool as keyof typeof open
       const again = tools.active === name
-      tools.active = name
+      tools.active = name === 'ask' && again ? 'pen' : name // 물어보기는 한 번 더 누르면 쓰던 펜으로 돌아간다
       update()
       if (again) open[name]()
     } else if (d.do === 'finger') {

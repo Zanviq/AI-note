@@ -20,11 +20,11 @@ function desk() {
   return {
     log, taps,
     rest(ms) { now += ms },
-    touch(x, y, ink, { hold = 50, travel = 1 } = {}) {
+    touch(x, y, ink, { hold = 50, travel = 1, mouse = false } = {}) {
       taps.down({ x, y }, now)
       const from = now
       now += hold
-      if (!taps.up({ x, y, from, to: now, travel }, ink)) log.saved.push(ink)
+      if (!taps.up({ x, y, from, to: now, travel, mouse }, ink)) log.saved.push(ink)
     },
   }
 }
@@ -33,17 +33,26 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 test('글을 두 번 톡 하면 묻고 점은 남지 않는다', async () => {
   const d = desk()
   d.touch(50, 50, 'a'); d.rest(100); d.touch(53, 51, 'b')
-  await pause(360)
+  await pause(420)
   assert.deepEqual(d.log, { saved: [], asked: 1, canceled: 0 })
   d.rest(100); d.touch(53, 51, 'c') // 같은 자리를 세 번 눌러도
   assert.deepEqual(d.log, { saved: [], asked: 1, canceled: 0 })
+})
+
+test('마우스는 천천히 더블 클릭해도 묻는다', async () => {
+  const d = desk()
+  d.touch(50, 50, 'a', { hold: 300, mouse: true }); d.rest(450); d.touch(50, 50, 'b', { hold: 300, mouse: true })
+  assert.deepEqual(d.log, { saved: [], asked: 1, canceled: 0 })
+  const pen = desk() // 펜을 오래 누른 점은 글씨다
+  pen.touch(50, 50, 'a', { hold: 300 }); pen.rest(100); pen.touch(50, 50, 'b', { hold: 300 })
+  assert.deepEqual(pen.log, { saved: ['a', 'b'], asked: 0, canceled: 0 })
 })
 
 test('점 하나, 빈 곳의 점, 글 옆의 쌍점은 그대로 남는다', async () => {
   const one = desk()
   one.touch(50, 50, 'a')
   assert.equal(one.taps.held, 'a') // 기다리는 동안에도 화면에 보인다
-  await pause(360)
+  await pause(420)
   assert.deepEqual(one.log.saved, ['a'])
 
   const blank = desk()

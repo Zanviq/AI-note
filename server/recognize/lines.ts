@@ -44,9 +44,18 @@ function isMark(s: Shape, all: Shape[], em: number) {
     return near((o) => o.cx > s.x0 && o.cx < s.x1 && o.cy > s.y0 && o.cy < s.y1 && Math.max(o.w, o.h) < big * 0.8) >= 2
   }
   if (s.w > em * 1.6 && s.h < Math.max(em * 0.45, s.w * 0.12)) {
-    return !(s.w < em * 9 && (isBar(s, all, all, em) || isWrittenBar(s, all, em)))
+    return !(s.w < em * 9 && (isBar(s, all, all, em) || isWrittenBar(s, all, em) || isArrow(s, all, em)))
   }
   return big > em * 3.2
+}
+
+/** 글과 글 사이에 쓴 긴 화살표(빛 → 포도당). 한쪽 끝에 화살촉이 걸려 있고 양옆의 같은 높이에 글이 있다. 밑줄과 달리 위에 글이 없다. */
+function isArrow(s: Shape, all: Shape[], em: number) {
+  const level = all.filter((o) => o !== s && Math.abs(o.cy - s.cy) < em * 0.7)
+  const head = level.find((o) => o.w < em && o.h > em * 0.15 && o.h < em * 1.2 && o.y0 < s.cy && o.y1 > s.cy
+    && [s.x0, s.x1].some((end) => end > o.x0 - em * 0.25 && end < o.x1 + em * 0.25))
+  return !!head && !level.some((o) => o !== head && o.cx > s.x0 + em * 0.3 && o.cx < s.x1 - em * 0.3)
+    && level.some((o) => o !== head && o.cx < s.x0 && s.x0 - o.x1 < em * 1.5) && level.some((o) => o !== head && o.cx > s.x1 && o.x0 - s.x1 < em * 1.5)
 }
 
 /** 바로 앞 획은 선 위에, 바로 다음 획은 선 아래에 썼고 둘 다 선 안에 들어오면 분자, 가로선, 분모 차례로 쓴 것이다. */
@@ -99,8 +108,20 @@ export function findTaps(strokes: Ink[]): Set<string> {
 export function groupLines(strokes: Ink[]): Sorted {
   const taps = findTaps(strokes)
   const found = groupTwice(taps.size ? strokes.filter((s) => !taps.has(s.id)) : strokes)
-  // 점만 있는 줄은 글이 아니다.
-  return { ...found, lines: found.lines.filter((line) => !line.strokes.every((s) => isDot(shape(s)))) }
+  // 점만 있는 줄은 글이 아니다. ∴처럼 기호의 점 하나가 떨어져 나온 것이면 그 줄에 돌려준다.
+  const lines = found.lines.filter((line) => !line.strokes.every((s) => isDot(shape(s))))
+  for (const { strokes: dots } of found.lines.filter((line) => !lines.includes(line))) {
+    const near = (line: Line) => dots.every((d) => {
+      const { cx, cy } = shape(d), { x, y, w, h } = line.box
+      return cx > x - line.em * 0.5 && cx < x + w + line.em * 0.5 && cy > y - line.em * 0.5 && cy < y + h + line.em * 0.3
+    })
+    // 글자에 이어서 찍은 점만 그 줄의 것이다.
+    const line = lines.find((l) => near(l) && dots.every((d) => l.strokes.some((s) => Math.abs(s.at - d.at) < 1500)))
+    if (!line) continue
+    line.strokes = [...line.strokes, ...dots].sort((a, b) => a.at - b.at)
+    line.box = boxOf(line.strokes)
+  }
+  return { ...found, lines }
 }
 
 function groupTwice(strokes: Ink[]): Sorted {

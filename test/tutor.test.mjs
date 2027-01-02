@@ -14,7 +14,9 @@ function desk() {
   const taps = createTaps({
     allow: ({ x }) => x < 110,
     aim: (spot, first, loose) => !loose || (spot.x <= 100 && first.x <= 100),
-    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, retract: (ink) => log.saved.splice(log.saved.indexOf(ink), 1), cancel: () => { log.canceled++ },
+    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, retract: (ink) => log.saved.splice(log.saved.indexOf(ink), 1),
+    line: ({ x }) => (x < 120 ? (spot) => spot.x <= 100 : null), // 글은 100에서 끝난다
+    sweep: (inks) => { for (const ink of inks) log.saved.splice(log.saved.indexOf(ink), 1) }, cancel: () => { log.canceled++ },
   })
   let now = 1000
   return {
@@ -61,6 +63,30 @@ test('첫 점을 남긴 뒤라도 곧 같은 글을 또 누르면 그 점을 지
   assert.deepEqual(await slow(1200), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 너무 늦으면 따로 찍은 점
   assert.deepEqual(await slow(700, 50, 12), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 떨어진 점은 쌍점
   assert.deepEqual(await slow(700, 105), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 글 옆
+})
+
+test('질문이 열리면 바로 앞서 빗나간 톡톡의 점 두 개도 지우고, 글씨의 점은 남긴다', async () => {
+  const after = async (dots, { calm = 2000, then = 1000 } = {}) => {
+    const d = desk()
+    d.touch(90, 50, 'stroke', { travel: 40 })
+    d.rest(calm)
+    for (const [i, [x, y]] of dots.entries()) {
+      if (i) d.rest(200)
+      d.touch(x, y, i)
+    }
+    await pause(420)
+    d.rest(then); d.touch(40, 50, 'c'); d.rest(120); d.touch(40, 50, 'd')
+    assert.equal(d.log.asked, 1)
+    return d.log.saved.slice(1)
+  }
+  assert.deepEqual(await after([[60, 50], [90, 50]]), []) // 벌어져서 빗나갔다
+  assert.deepEqual(await after([[60, 50], [90, 50]], { calm: 300 }), [0, 1]) // 글씨를 쓰던 중이다
+  assert.deepEqual(await after([[60, 50], [90, 50]], { then: 6000 }), [0, 1]) // 오래되었다
+  assert.deepEqual(await after([[108, 50]]), [0]) // 줄 끝의 마침표
+  assert.deepEqual(await after([[60, 70]]), [0]) // 하나뿐인 점
+  assert.deepEqual(await after([[108, 40], [108, 60]]), [0, 1]) // 쌍점
+  assert.deepEqual(await after([[108, 50], [120, 50], [132, 50]]), [0, 1, 2]) // 말줄임표
+  assert.deepEqual(await after([[40, 50], [70, 50], [95, 50]]), [0, 1, 2]) // 글 위에 찍은 세 점
 })
 
 test('점 하나, 빈 곳의 점, 글 옆의 쌍점은 그대로 남는다', async () => {

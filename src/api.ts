@@ -58,6 +58,9 @@ function save(method: string, path: string, body?: unknown) {
 
 addEventListener('beforeunload', (e) => { if (waiting) e.preventDefault() })
 
+/** 지금까지 바꾼 것이 모두 저장되면 끝난다. */
+export const saved = () => queue
+
 async function load<T>(path: string) {
   await queue // 방금 쓴 것이 빠진 채로 읽지 않는다
   return (await request('GET', path)).json() as Promise<T>

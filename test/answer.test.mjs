@@ -56,7 +56,7 @@ function start(t, replies, { rate = () => 0.9, skim = () => 0 } = {}) {
     },
   }
 }
-const plan = { intent: 'meaning', topic: '연쇄법칙', where: 'bubble', found: 'yes' }
+const plan = { intent: 'answer', topic: '연쇄법칙', where: 'bubble', found: 'yes' }
 
 test('근거가 있는 쪽으로 가서 그 낱말만 짚고 돌아온다', async (t) => {
   const app = start(t, [[plan, { say: '바깥과 안쪽을 차례로 미분해요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '{<<합성함수의 미분>>}에 적혀 있어요.' }]])
@@ -254,4 +254,38 @@ test('적힌 글이 무엇인지 물으면 읽어 주기만 하고, 짚거나 �
   assert.equal(outcome.found, 'yes')
   const silent = start(t, [[{ ...plan, intent: 'read' }]])
   assert.equal((await silent.ask('calc/4/합성함수', { text: '읽어 줘' })).steps[0].text, `'${lines('calc/4/합성함수')[0].text}'라고 적혀 있어요.`)
+})
+
+test('인사에는 자료에 같은 글자가 있어도 그 자리에서 짧게 답한다', async (t) => {
+  const app = start(t, [[{ ...plan, intent: 'chat', found: 'no' }, { say: '안녕하세요!' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '여기' }, { add: '안녕: 인사말' }]])
+  const { kinds, steps } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say')
+  assert.deepEqual([steps[0].text, steps[0].refs], ['안녕하세요!', undefined])
+})
+
+test('뜻만 물으면 화면을 옮기거나 긋지 않고 출처만 남긴다', async (t) => {
+  const show = { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '' }
+  const app = start(t, [[{ ...plan, intent: 'meaning' }, { say: '안쪽 미분을 곱하는 규칙이에요.' }, show], [{ ...plan, intent: 'meaning', found: 'partial' }, show, { add: '미분 규칙' }], [{ ...plan, intent: 'meaning' }, { say: '미분 규칙이에요.' }]],
+    { rate: (text) => (text.includes('합성함수의 미분') ? 0.95 : 0.1) })
+  const { kinds, steps, outcome } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say say')
+  assert.deepEqual([steps[1].text, steps[1].refs[0].pageId, outcome.found], ['', 'p4', 'yes'])
+  // 말없이 여백에 쓰려 했으면 그 글을 말하고, 쓰지 않은 근거는 대신 찾아 붙이지 않는다.
+  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['', '미분 규칙', '자료에는 일부만 나와 있어요.'])
+  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['미분 규칙이에요.'])
+})
+
+test('짚은 글과 똑같은 글자만 있는 줄은 근거로 삼지 않는다', async (t) => {
+  const app = start(t, [[{ ...plan, intent: 'meaning' }, { say: '인사말이에요.' }], [plan, { say: '답' }, { show: '<<안녕>>', quote: '안녕', style: 'underline', say: '여기' }]])
+  const put = (noteId) => {
+    app.ctx.db.prepare("INSERT INTO notes (id, title, createdAt, updatedAt, pages) VALUES (?, ?, 0, 0, ?)").run(noteId, noteId, JSON.stringify([{ id: 'p1', h: 1414 }]))
+    const block = { ...lines('phys/1/제1법칙')[0], id: `${noteId}-1`, noteId, pageId: 'p1', text: '안녕', role: 'body', words: undefined }
+    saveBlocks(app.ctx.db, noteId, 'p1', 'ink', [block])
+    return block
+  }
+  const block = put('hi'); put('other')
+  const more = { region: { noteId: 'hi', pageId: 'p1', box: block.box }, blockIds: [block.id] }
+  assert.ok((await app.ask('phys/1', more)).steps.every((s) => s.do === 'say' && !s.refs))
+  assert.ok(!/^L\d+: 안녕$/m.test(app.prompts[0]))
+  assert.ok((await app.ask('phys/1', { ...more, text: '왜 그래?' })).steps.every((s) => s.do === 'say' && !s.refs))
 })

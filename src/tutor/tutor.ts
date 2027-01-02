@@ -1,5 +1,5 @@
 import type { Ask, AskEvent, MarkStyle, Region, Step } from '../../shared/agent.ts'
-import { newId, saveItems } from '../api.ts'
+import { getNote, newId, saveItems } from '../api.ts'
 import { icon } from '../icons.ts'
 import { FONT, LINE_HEIGHT, PAGE_W, bounds, layout, type Box, type Item, type Page, type Point, type Spot, type Stroke, type TextBox } from '../ink.ts'
 import { esc } from '../ui.ts'
@@ -617,6 +617,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       // 다른 줄을 가리키는 말이면 앞의 말을 읽을 때까지 기다린다. 말풍선이 그 줄로 옮겨 가기 때문이다.
       if (step.refs?.length && markedHere) await clock.until(readUntil)
       if (me !== turn) return
+      if (!step.text) return cite(step.refs ?? [])
       for (const region of step.refs ?? []) talk!.sources.push({ region, name: nameOf(region) })
       if (step.refs?.length) {
         spots = step.refs
@@ -684,6 +685,20 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     now.message ||= now.state === 'failed' ? '답을 가져오지 못했어요.' : ''
     changed(false)
     look()
+  }
+
+  /** 가 보지 않은 근거. 단추로만 달아 두고, 누르면 그곳에 밑줄을 긋는다. */
+  function cite(regions: Region[]) {
+    for (const region of regions) {
+      const source: Source = { region, style: 'underline', name: nameOf(region) }
+      talk!.sources.push(source)
+      if (region.noteId === desk?.note.id || region.noteId === book?.note.id) continue
+      getNote(region.noteId).then((note) => {
+        if (!note) return
+        source.name = `${note.title || '제목 없음'} ${note.pages.findIndex((p) => p.id === region.pageId) + 1}쪽`
+        look()
+      }, () => {})
+    }
   }
 
   /** 근거 단추: 그곳으로 가서 다시 긋고 머문다. */

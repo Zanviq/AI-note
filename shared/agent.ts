@@ -81,7 +81,7 @@ export type Sheet = {
 export type Step =
   /** 기다리는 동안 잠깐 보이는 말. 저장하지 않는다. */
   | { do: 'status'; text: string }
-  | { do: 'say'; text: string; where: 'bubble' | 'sidebar'; /** 근거가 있는 자리 */ refs?: Region[] }
+  | { do: 'say'; text: string; where: 'bubble' | 'sidebar'; /** 근거가 있는 자리. text가 비면 화면을 옮기지 않고 출처 단추만 단다 */ refs?: Region[] }
   | { do: 'go'; noteId: string; pageId: string; box?: Box }
   | { do: 'mark'; region: Region; style: MarkStyle }
   /** 여백에 쓰기 */

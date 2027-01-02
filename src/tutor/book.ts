@@ -1,5 +1,5 @@
 import { getNote, noteItems, saveItems } from '../api.ts'
-import { PAGE_W, drawPage, fileUrl, pageTops, type Item, type Spot } from '../ink.ts'
+import { PAGE_W, drawEdges, drawPage, fileUrl, pageTops, type Item, type Spot } from '../ink.ts'
 import { openPdf, type Pdf } from '../pdf.ts'
 import { esc } from '../ui.ts'
 import { HEAD, clampView, fitScale, zoomAt, type View } from '../view.ts'
@@ -48,6 +48,7 @@ export async function openBook(host: HTMLElement, noteId: string): Promise<Book 
         ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, top * dpr)
         drawPage(ctx, page, items.get(page.id) ?? [], note!.paper, page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
       })
+      drawEdges(ctx, tops, view, size.w, dpr)
       for (const run of watchers) run()
     })
   }

@@ -7,9 +7,11 @@ export type Size = { w: number; h: number }
 /** 떠 있는 펜 툴바에 첫 쪽 윗부분이 가리지 않게 비우는 높이 */
 export const HEAD = 86
 const FOOT = 24
-const SIDE = 16
+/** 화면이 이보다 넓으면 글이 너무 커지므로 종이를 더 키우지 않는다. */
+const MAX_FIT = 2
 
-export const fitScale = (size: Size) => Math.min((size.w - SIDE * 2) / PAGE_W, 1.2)
+/** 종이가 화면의 폭을 가득 채우는 배율 */
+export const fitScale = (size: Size) => Math.min(size.w / PAGE_W, MAX_FIT)
 
 /** 배율 단추가 차례로 멈추는 값. 1은 화면 폭에 맞춘 크기다. */
 const STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6]
@@ -24,7 +26,7 @@ export function clampView(view: View, size: Size, end: number): View {
   const w = PAGE_W * view.s, h = (end - GAP) * view.s
   return {
     s: view.s,
-    x: w + SIDE * 2 <= size.w ? (size.w - w) / 2 : Math.min(SIDE, Math.max(size.w - w - SIDE, view.x)),
+    x: w <= size.w ? (size.w - w) / 2 : Math.min(0, Math.max(size.w - w, view.x)),
     y: Math.min(HEAD, Math.max(Math.min(HEAD, size.h - h - FOOT), view.y)),
   }
 }

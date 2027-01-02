@@ -74,7 +74,7 @@
 .aura i + i + i { --from: -55deg; }
 
 /* 펼친 다른 노트 */
-.book { position: absolute; z-index: 2; inset: 0; background: var(--desk); box-shadow: -1px 0 var(--ink); }
+.book { position: absolute; z-index: 2; inset: 0; background: var(--surface); box-shadow: -1px 0 var(--ink); }
 .book header { position: absolute; z-index: 4; top: 12px; left: 50%; translate: -50%; display: flex; align-items: center; max-width: calc(100% - 24px); padding: 2px 4px 2px 16px; border-radius: var(--r-m); background: var(--surface); box-shadow: var(--high); }
 .book strong { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book a { flex: none; margin-left: 10px; padding: 0 12px; border-radius: var(--r-s); color: var(--ink-2); font-size: var(--t-2); font-weight: 500; line-height: 44px; }

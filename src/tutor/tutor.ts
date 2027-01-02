@@ -8,7 +8,7 @@ import { openBook, type Book } from './book.ts'
 import { createClock, type Clock } from './clock.ts'
 import { scanPage, toScreen, touching, type Desk } from './desk.ts'
 import { createFeed, type Feed } from './feed.ts'
-import { handMark, handWrite } from './hand.ts'
+import { handMark, handMeasure, handWrite } from './hand.ts'
 import { createLayer, type Drawn, type Layer } from './layer.ts'
 import { TUTOR_INK, TUTOR_LIGHT, inkTime, markStrokes } from './marks.ts'
 import { between, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
@@ -399,13 +399,18 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const sum = step.latex ? tex(step.latex) : flow ? rich(step.text).html : undefined
     const measure = (w: number, size: number) => (sum ? sizeOfSum(sum, size, flow ? w : 0) : layout({ ...text, w, size }))
     const near = focus?.pageId === page.id ? focus.box : step.region.box
-    const fit = scan ? freeSpot(scan, step.region.box, near, measure) : null
+    const spot = (size: typeof measure) => (scan ? freeSpot(scan, step.region.box, near, size) : null)
+    // 학생의 글씨는 글꼴보다 자리를 더 쓸 수 있다. 그 크기로 먼저 찾고, 없으면 글꼴로 찾는다.
+    const byHand = await handMeasure(step.text, step.latex)
+    if (me !== turn) return
+    const roomy = byHand && spot(byHand), own = roomy && !isDark(scan!, roomy.box)
+    const fit = own ? roomy : spot(measure)
     if (!fit) return say(step.text) // 여백이 없으면 답 안에 쓴다
     const region = { ...step.region, box: fit.box }
     focus = region
     if (!(await visit(region, me)) || me !== turn) return
     const dark = !!scan && isDark(scan, fit.box)
-    const strokes = dark ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
+    const strokes = !own ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
     if (me !== turn) return
     if (strokes) return ink(on, page, strokes, Math.min(6000, step.text.length * 110), dark).then(wrote)
     const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: dark ? TUTOR_LIGHT : TUTOR_INK }

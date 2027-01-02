@@ -201,8 +201,8 @@ function splitParts(char: string, ink: Ink): Letter['parts'] {
     // 획이 더 많거나 길면 옆 자모가 섞였거나 이어 쓴 것이다. 구름의 점은 일정한 간격이라 점의 수가 길이다.
     const want = wants[i - 1], ratio = (c: Cloud) => c.xy.length / 4 / ((c.box.w + c.box.h) / STEP + 1)
     const extra = Math.max(0, b - a - want.count) * 4 + Math.max(0, ratio(mine) / ratio(want.cloud) - 1.3) * 16
-    const cost = apart(mine, want.cloud, onto(mine.box, want.cloud.box)) + extra
-    out.unshift({ key: partKey(part), place: part.place, ink: own, box: frame(own), base: part.box, cost, clear: !mistaken(mine, part, cost) })
+    const near = apart(mine, want.cloud, onto(mine.box, want.cloud.box)), cost = near + extra
+    out.unshift({ key: partKey(part), place: part.place, ink: own, box: frame(own), base: part.box, cost, clear: !mistaken(mine, part, near) })
     b = a
   }
   return out

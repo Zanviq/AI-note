@@ -168,6 +168,9 @@ node --env-file=.env server/answer/eval/run.ts [찾을 글자] [--show] [--noise
 - **그래프의 식**은 `eval`하지 않고 `compile`이 읽는다. 수, `x`, `pi`, `e`, `+ - * / ^ ( )`, `abs sqrt sin cos tan exp log`(자연로그)만 쓴다. 곡선에서 벗어난 점은 곡선 위로 옮긴다.
 - **창구:** `GET sheet/list?note=`, `POST sheet/save`(한 장을 통째로), `POST sheet/state`(`{ noteId, id, state, place }`만), `POST sheet/remove`(`{ noteId, id }`).
 - 그린 결과(`items`)까지 저장하므로 다시 펼 때 AI를 부르지 않는다. 종이나 노트를 지우면 종이의 그림 파일도 지운다. 학생의 노트로 꺼낼 때는 그림 파일의 사본을 만든다.
+- **화면**은 `src/sheet/`에 있다. `compose.ts`가 조각을 획으로 바꾸고, `paper.ts`가 한 장을 쓰고 보여 주고, `shelf.ts`가 노트에 딸린 여러 장의 자리, 접기, 저장, 지우기를 맡는다. `take.ts`는 노트에 붙이기다. 펜은 학생의 쪽에 쓸 때와 같은 `src/tutor/scribe.ts`를 쓴다.
+- 설명이 끝나도 저절로 접지 않는다. 학생이 쓰기 시작하거나 쪽을 넘기면 접고, 옆으로 치운 것은 그대로 둔다. 노트를 다시 열면 접힌 채로 나온다.
+- `fill`이 끝내 오지 않으면 설명이 끝난 12초 뒤에 빈 칸을 거둔다.
 
 ## 시험
 

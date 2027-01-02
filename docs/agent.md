@@ -45,6 +45,7 @@ export const recognizeArea: Area = {
 ```
 
 - **표**는 더하기만 한다. 병합하면 사용자의 진짜 노트에 바로 적용된다. 이름 앞에 영역 이름을 붙이고, 노트에 딸린 것은 `REFERENCES notes(id) ON DELETE CASCADE`로 함께 지운다.
+- **SQL의 값 자리**는 `?`를 쓰거나 `$name`에 객체를 넘긴다. `?1`에 값을 순서대로 넣으면 사용자 PC의 Node 22.18에서 실패한다.
 - **쪽 아이디는 노트마다 겹칠 수 있다.** 늘 `noteId`와 함께 쓴다.
 - **창구**가 `async function*`이면 내놓는 대로 NDJSON으로 보낸다. 화면이 끊으면 `signal`이 꺼진다. 잘못된 요청은 `server/http.ts`의 `check`로 거절한다.
 - **알림**은 `items`(쪽의 필기가 저장됨), `note`(노트가 생기거나 바뀜), `read`(쪽을 다 읽음, 인식이 `ctx.emit`으로 보냄)가 있다. 저장을 붙잡지 않게 안에서는 작업만 넣는다.
@@ -99,7 +100,7 @@ export const recognizeArea: Area = {
 
 ## 시험
 
-`createApi(폴더, { gemini: { fakes: { … } }, areas })`로 가짜 응답과 영역을 바꿔 끼운다. 예는 `test/agent.test.mjs`에 있다. 화면까지 볼 때는 아래처럼 켠다.
+`createApi(폴더, { gemini: { fakes: { … } }, areas })`로 가짜 응답과 영역을 바꿔 끼운다. 예는 `test/agent.test.mjs`에 있다. 사용자 PC와 같은 Node 22.18.0에서도 돌려 본다: `npx -y node@22.18.0 --test`. 화면까지 볼 때는 아래처럼 켠다.
 
 ```sh
 GEMINI_FAKE=1 DATA_DIR=$(mktemp -d) npm run dev

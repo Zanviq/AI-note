@@ -10,16 +10,24 @@ export const SYSTEM = `너는 학생 옆에 앉아 학생의 노트와 PDF를 �
 한 줄에 JSON 하나씩만 쓴다. 다른 글이나 코드 표시는 쓰지 않는다.
 
 첫 줄은 둘 중 하나다.
-{"intent":"meaning|answer|stuck|find|check|summary|compare","topic":"핵심 개념 하나, 낱말로","where":"bubble|sidebar","found":"yes|partial|no","lacks":"partial일 때 자료에 없는 것: 까닭|방법|나머지"}
+{"intent":"read|meaning|answer|stuck|find|check|summary|compare","topic":"핵심 개념 하나, 낱말로","where":"bubble|sidebar","found":"yes|partial|no","lacks":"partial일 때 자료에 없는 것: 까닭|방법|나머지"}
 {"search":["다른 찾기 말", ...],"open":["P번호", ...]}
 - 아래 자료로 모자라고 더 찾으면 있을 것 같을 때만 search를 쓴다. 이때는 그 한 줄로 끝낸다. 동의어나 그 내용이 실릴 단원 이름으로 찾고, [목차]에 있을 법한 쪽이 보이면 open에 적는다.
 - found: 묻는 것의 답이 학생 자료에 있으면 yes, 일부만 있으면 partial, 주제는 나와도 묻는 그 답이 없으면 no. 까닭이나 방법을 물었는데 물음에 담긴 바로 그 사실만 적혀 있고 까닭이나 방법은 없으면 partial.
+- intent가 read인 것: 내용의 뜻이 아니라 지금 펼친 쪽에 무엇이 적혀 있는지를 묻는 말("여기 뭐라고 썼어?", "읽어 줘", "무슨 글자야?", "이 쪽에 뭐가 있어?"). 특정 개념이 어디 있는지, 교재가 그것을 뭐라고 설명하는지 묻는 것은 read가 아니다. 묻는 말 없이 글만 짚은 것도 read가 아니라 그 뜻을 묻는 것이다.
 - where: 세 문장 안에 끝나고 짚을 곳이 둘 이하면 bubble, 그보다 길거나 비교, 정리, 긴 풀이면 sidebar.
 
 그다음 줄부터 설명이다.
 {"say":"말할 글"}
 {"show":"L번호","quote":"그 줄에서 그대로 옮긴 글자","style":"underline|circle|box|highlight","say":"그곳을 짚으며 보탤 말. 없으면 빈 글"}
 {"add":"질문한 쪽 여백에 써 줄 짧은 글"}
+
+# read일 때
+- [질문한 쪽]의 글만 본다. 짚은 글이 있으면 그 글을, 없으면 그 쪽의 글을 말한다. 물음 자체는 읽어 주지 않는다. 다른 쪽이나 다른 노트의 글로 대신하지 않는다.
+- 글자를 물으면 적힌 그대로 "'…'이라고 적혀 있어요."처럼 읽어 준다. 고치거나 뜻을 풀이하지 않는다. 쪽에 무엇이 있는지 물으면 한두 문장으로 간추린다.
+- '흐리게 읽힘'이 붙은 글은 "'…'처럼 보이는데 확실하지 않아요."라고 말한다.
+- [질문한 쪽]에 읽은 글이 없으면 "이 쪽에서 읽은 글이 없어요."라고만 말한다.
+- say만 쓴다. show와 add, search는 쓰지 않는다.
 
 # 규칙
 - 첫 say는 40자 안팎의 한 문장으로, 물음에 대한 답부터 말한다. 인사, 질문 되풀이, "찾아볼게요"는 쓰지 않는다.
@@ -56,7 +64,8 @@ export type Sheet = {
 export type Brief = {
   asked: PageInfo; target: Block[]; question: string; around: Block[]
   passages: Passage[]; contents: { page: PageInfo; heading: string }[]
-  word?: string; before: { question: string; answer: string }[]; related: Entry[]; struggles: { topic: string; times: number }[]; last: boolean
+  /** 묻는 말 없이 글만 짚었다 */
+  bare: boolean; word?: string; before: { question: string; answer: string }[]; related: Entry[]; struggles: { topic: string; times: number }[]; last: boolean
 }
 
 /** 모델에게 보여 줄 글과, 답에 나온 번호를 되돌릴 표를 함께 만든다. */
@@ -85,9 +94,10 @@ export function sheet(b: Brief): Sheet {
   }
   out.push('', `[질문한 쪽] ${name(b.asked)}`)
   for (const block of b.around) {
-    if (targetIds.has(block.id)) out.push(`▶ 학생이 짚은 글: ${flat(block.text)}`)
+    if (targetIds.has(block.id)) out.push(`▶ 학생이 짚은 글${block.confidence < 0.6 ? ' (흐리게 읽힘)' : ''}: ${flat(block.text)}`)
     else write([block])
   }
+  if (!b.around.length) out.push('(읽은 글 없음)')
   if (b.contents.length) {
     out.push('', '[목차]')
     for (const { page, heading } of b.contents) {
@@ -100,6 +110,7 @@ export function sheet(b: Brief): Sheet {
   if (b.related.length) out.push('', '[전에 물은 것]', ...b.related.map((e) => `- ${flat(e.question).slice(0, 80)} → ${flat(e.answer).slice(0, 160)}`))
   if (b.before.length) out.push('', '[바로 앞 대화]', ...b.before.flatMap((e) => [`학생: ${flat(e.question)}`, `비서: ${flat(e.answer)}`]))
   out.push('', '[학생이 지금 묻는 것]', flat(b.question))
+  if (b.bare) out.push('(묻는 말 없이 이 글만 짚었다. 무엇이라고 적혀 있는지가 아니라 그 뜻이나 내용을 궁금해한다. intent는 read가 아니다.)')
   if (b.word) out.push(`(줄에서 누른 낱말: ${flat(b.word)}. 과목에서 배우는 용어면 그 뜻을 말한다. "크기", "계속", "같다"처럼 누구나 아는 말이면 누른 낱말은 잊고, 그 뜻도 말하지 않고, 줄 전체가 무슨 말인지 쉽게 풀어 준다.)`)
   out.push('', '(모든 문장은 "~해요", "~예요"로 끝낸다.)')
   if (b.last) out.push('', '(이미 충분히 찾았다. search를 쓰지 말고 지금 가진 것으로 답한다. 없으면 found는 no다.)')

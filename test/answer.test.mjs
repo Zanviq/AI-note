@@ -245,3 +245,13 @@ test('말없이 짚거나 쓰기만 한 답을 실패로 알리지 않는다', a
   assert.equal(written.kinds, 'write')
   assert.notEqual(written.outcome.found, 'failed')
 })
+
+test('적힌 글이 무엇인지 물으면 읽어 주기만 하고, 짚거나 여백에 쓰지 않는다', async (t) => {
+  const app = start(t, [[{ ...plan, intent: 'read', found: 'no' }, { say: "'안쪽 미분'이라고 적혀 있어요." }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', say: '' }, { add: '안쪽 미분의 뜻' }]], { rate: () => 0.95 })
+  const { steps, kinds, outcome } = await app.ask('calc/7/(3x²-1)^5', { text: '여기 뭐라고 썼어?' })
+  assert.equal(kinds, 'say')
+  assert.equal(steps[0].text, "'안쪽 미분'이라고 적혀 있어요.")
+  assert.equal(outcome.found, 'yes')
+  const silent = start(t, [[{ ...plan, intent: 'read' }]])
+  assert.equal((await silent.ask('calc/4/합성함수', { text: '읽어 줘' })).steps[0].text, `'${lines('calc/4/합성함수')[0].text}'라고 적혀 있어요.`)
+})

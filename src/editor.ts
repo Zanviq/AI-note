@@ -771,10 +771,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   function pageMenu(anchor: Element, id: string) {
     const index = note.pages.findIndex((p) => p.id === id)
     menu(anchor, [
-      ...(index > 0 ? [{ label: '위로 옮기기', run: () => movePage(index, -1) }] : []),
-      ...(index < note.pages.length - 1 ? [{ label: '아래로 옮기기', run: () => movePage(index, 1) }] : []),
-      { label: '복제', run: () => copyPage(index) },
-      ...(note.pages.length > 1 ? [{ label: '삭제', danger: true, run: () => deletePage(id) }] : []),
+      ...(index > 0 ? [{ label: '위로 옮기기', icon: 'send' as const, run: () => movePage(index, -1) }] : []),
+      ...(index < note.pages.length - 1 ? [{ label: '아래로 옮기기', icon: 'lower' as const, run: () => movePage(index, 1) }] : []),
+      { label: '복제', icon: 'copy', run: () => copyPage(index) },
+      ...(note.pages.length > 1 ? [{ label: '삭제', icon: 'trash' as const, danger: true, run: () => deletePage(id) }] : []),
     ])
   }
 
@@ -865,10 +865,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (d.do === 'more') {
       commitText()
       menu(b, [
-        { label: 'PDF로 내보내기', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
-        { label: '이름 바꾸기', run: () => { rename().catch(fail) } },
-        { label: '내 글씨 알려 주기', run: teachHand },
-        { label: '미리 준비하기 설정', run: () => { foreseeSettings().catch((error) => fail(error, '설정을 불러오거나 바꾸지 못했어요. 다시 해 보세요.')) } },
+        { label: 'PDF로 내보내기', icon: 'export', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
+        { label: '이름 바꾸기', icon: 'edit', run: () => { rename().catch(fail) } },
+        { label: '내 글씨 알려 주기', icon: 'write', run: teachHand },
+        { label: '미리 준비하기 설정', icon: 'ready', run: () => { foreseeSettings().catch((error) => fail(error, '설정을 불러오거나 바꾸지 못했어요. 다시 해 보세요.')) } },
       ])
     }
     if (d.do === 'pages') {
@@ -932,6 +932,13 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     const kept = inks.filter((ink) => note.pages.some((p) => p.id === ink.page))
     if (kept.length) commit({ add: kept, remove: [] })
     drawLive()
+  }, (ink) => {
+    // 쓴 적이 없는 것처럼 되돌리기 기록에서도 뺀다.
+    const at = undo.findLastIndex((change) => change.add.includes(ink))
+    if (at < 0) return
+    undo.splice(at, 1)
+    apply({ add: [], remove: [ink] })
+    showHistory()
   })
 
   const resize = new ResizeObserver(() => {

@@ -1,4 +1,4 @@
-import { icon } from './icons.ts'
+import { icon, type IconName } from './icons.ts'
 import { calm } from './motion.ts'
 
 /** 여럿 중 하나를 고르는 단추 묶음 */
@@ -61,14 +61,14 @@ export function popup(anchor: Element, className: string, onClose = () => {}) {
   }
 }
 
-export type Entry = { label: string; run: () => void; danger?: boolean; checked?: boolean }
+export type Entry = { label: string; run: () => void; danger?: boolean; checked?: boolean; icon?: IconName }
 
 export function menu(anchor: Element, entries: Entry[]) {
   const { box, close, place } = popup(anchor, 'menu')
   for (const entry of entries) {
     const b = document.createElement('button')
     b.type = 'button'
-    b.innerHTML = `<span>${esc(entry.label)}</span>`
+    b.innerHTML = `${entry.icon ? icon(entry.icon) : ''}<span>${esc(entry.label)}</span>${entry.checked ? icon('check') : ''}`
     b.classList.toggle('danger', !!entry.danger)
     if (entry.checked !== undefined) b.ariaPressed = String(entry.checked)
     b.onclick = () => {

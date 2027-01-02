@@ -129,6 +129,25 @@ test('Gemini가 한 줄을 거절해도 나머지 줄은 읽는다', async (t) =
   assert.deepEqual(blocks().map((b) => b.text), [first, ...Array(9).fill('읽음')])
 })
 
+test('손글씨 모델을 쓸 수 없으면 빠른 모델로 읽는다', async (t) => {
+  for (const code of ['bad', 'busy', 'timeout']) {
+    const used = []
+    const { ctx, insert, save, blocks } = start(t, {
+      'recognize.ink': ({ model, input }) => {
+        used.push(model)
+        if (model === 'read') throw new AiError(code)
+        return Array.from({ length: Number(input[1].text.match(/\d+/)[0]) }, (_, i) => ({ n: i + 1, text: '읽음', role: 'body', sure: 0.9 }))
+      },
+    })
+    insert('n', note(null, [{ id: 'a', h: 1414 }]))
+    save(strokes)
+    await ctx.jobs.flush('recognize.page', 'n/a')
+    await ctx.jobs.flush('recognize.ai', 'n/a')
+    assert.deepEqual(used, ['read', 'fast'], code)
+    assert.ok(blocks().every((b) => b.text === '읽음'), code)
+  }
+})
+
 test('PDF의 글자 층을 낱말 자리까지 읽는다. 돌려진 쪽도 맞는다', async (t) => {
   const { ctx, dir, insert, blocks } = start(t)
   const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica)

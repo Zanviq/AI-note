@@ -256,6 +256,16 @@ const byRefusal = (ask: () => Promise<string>) => ask().catch((error) => {
 
 const batches = <T>(all: T[]) => Array.from({ length: Math.ceil(all.length / BATCH) }, (_, i) => all.slice(i * BATCH, (i + 1) * BATCH))
 
+/** 손글씨 모델이 없어졌거나 붐비거나 답이 깨지면 빠른 모델로 읽는다. 조금 더 틀리지만 질문에 바로 답할 수 있다. */
+async function askInk(ctx: Ctx, image: Uint8Array, count: number, signal: AbortSignal) {
+  try {
+    return await askAi(ctx, image, count, 'recognize.ink', signal, 'read')
+  } catch (error) {
+    if (!(error instanceof AiError) || !['bad', 'busy', 'timeout'].includes(error.code)) throw error
+    return askAi(ctx, image, count, 'recognize.ink', signal, 'fast')
+  }
+}
+
 /** 멀쩡한 글도 Gemini가 안전 기준으로 거절할 때가 있다. 반씩 나눠 거절된 줄만 가려내고, 그 줄은 이 컴퓨터에서 읽은 것을 쓴다. */
 async function byHalves<T>(all: T[], read: (part: T[]) => Promise<void>, refused: (one: T) => void): Promise<void> {
   try {
@@ -281,7 +291,7 @@ async function improve(target: Target, ctx: Ctx, signal: AbortSignal) {
   }
   const { left: ink, drawings } = writeInk(ctx, target)
   await Promise.all(batches(ink).map((some) => byHalves(some, async (part) => {
-    const found = await askAi(ctx, await work('inkSheet', part), part.length, 'recognize.ink', signal, 'read')
+    const found = await askInk(ctx, await work('inkSheet', part), part.length, signal)
     part.forEach((line, n) => keep(hashInk(line), found[n]))
   }, (line) => keep(hashInk(line), undefined))))
   for (const drawing of drawings) {

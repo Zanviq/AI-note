@@ -82,7 +82,7 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
     const tool = (name: 'eraser' | 'text' | 'lasso', label: string) =>
       `<button type="button" class="icon" data-tool="${name}" aria-label="${label}" title="${label}" aria-pressed="${tools.active === name}">${icon(name)}</button>`
     host.innerHTML = `
-      <button type="button" class="icon ask" data-tool="ask" title="글을 누르거나 둘러서 물어보기" aria-pressed="${tools.active === 'ask'}">${icon('ask')}물어보기</button>
+      <button type="button" class="icon ask-tool" data-tool="ask" title="글을 누르거나 둘러서 물어보기" aria-pressed="${tools.active === 'ask'}">${icon('ask')}물어보기</button>
       <button type="button" class="icon" data-do="finger" aria-label="손가락으로도 쓰기" title="손가락으로도 쓰기" aria-pressed="${tools.finger}">${icon('finger')}</button>
       <i></i>
       ${tools.pens.map((p, i) => `

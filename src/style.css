@@ -208,7 +208,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .toolbar .icon, .pen { border-radius: 10px; }
 .pen { flex: none; display: grid; place-items: center; width: 46px; height: 46px; }
 .pen[aria-pressed=true], .toolbar [data-tool][aria-pressed=true] { background: var(--soft); box-shadow: inset 0 0 0 2.5px var(--a); }
-.toolbar .ask { flex: none; display: flex; align-items: center; width: auto; gap: 6px; height: 46px; margin-right: 6px; padding: 0 12px 0 10px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
+.toolbar .ask-tool { flex: none; display: flex; align-items: center; width: auto; gap: 6px; height: 46px; margin-right: 6px; padding: 0 12px 0 10px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
 .toolbar :focus-visible { outline-offset: -2px; }
 .foresee button { position: absolute; left: -14px; top: -22px; display: grid; place-items: center; width: 28px; height: 44px; }
 .foresee button::after { content: ''; width: 12px; height: 12px; border: 2px solid var(--a); border-radius: 50%; background: var(--b); animation: open .18s var(--ease); }
@@ -357,7 +357,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   .make { gap: 8px; padding-bottom: 20px; }
   .make button { flex-direction: column; justify-content: center; gap: 6px; min-height: 96px; padding: 0 4px; border-radius: 14px; font-size: 13px; text-align: center; }
   .folders { gap: 8px; }
-  .toolbar .ask { font-size: 0; gap: 0; padding: 0 13px; }
+  .toolbar .ask-tool { font-size: 0; gap: 0; padding: 0 13px; }
   .toolbar { left: 8px; right: 8px; translate: none; width: auto; max-width: none; }
   .bar { --side: 2px; }
   .tabs { margin: 0; }

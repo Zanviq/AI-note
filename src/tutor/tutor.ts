@@ -627,6 +627,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (step.do === 'wait') return clock.tween(step.ms)
     if (step.do === 'mark') return mark(step.region, step.style, me)
     if (step.do === 'write') return write(step, me)
+    if (step.do !== 'go' && step.do !== 'back') return // AI 필기 종이는 아직 그리지 않는다
     await settle()
     if (me !== turn) return
     if (step.do === 'back') {

@@ -9,6 +9,7 @@ import { createGemini, type GeminiOptions } from './gemini.ts'
 import { check, isId } from './http.ts'
 import { createJobs } from './jobs.ts'
 import { recognizeArea } from './recognize/index.ts'
+import { sheetArea } from './sheet/index.ts'
 import { styleArea } from './style/index.ts'
 
 // 더하기만 한다. 사용자의 진짜 노트가 든 DB에 바로 적용된다.
@@ -47,7 +48,7 @@ function fromEnv(areas: Area[]): GeminiOptions {
   return { fakes: Object.assign({}, ...areas.map((area) => area.fakes)) }
 }
 
-export function createAgent(db: DatabaseSync, files: string, { gemini: options, areas = [recognizeArea, answerArea, foreseeArea, styleArea] }: AgentOptions = {}) {
+export function createAgent(db: DatabaseSync, files: string, { gemini: options, areas = [recognizeArea, answerArea, foreseeArea, styleArea, sheetArea] }: AgentOptions = {}) {
   db.exec(TABLES)
   for (const area of areas) if (area.tables) db.exec(area.tables)
 
@@ -99,6 +100,7 @@ export function createAgent(db: DatabaseSync, files: string, { gemini: options, 
   return {
     ctx,
     route: (name: string, call: Call) => (Object.hasOwn(routes, name) ? routes[name](call, ctx) : undefined),
+    filesOf: (noteId: string) => areas.flatMap((area) => area.files?.(noteId, ctx) ?? []),
     close: () => jobs.close(),
   }
 }

@@ -152,6 +152,23 @@ node --env-file=.env server/answer/eval/run.ts [찾을 글자] [--show] [--noise
 
 `node bench/foresee/measure.mjs`는 예측이 맞는지, `speed.mjs`는 얼마나 빨라지는지 잰다. `pages.mjs`는 지어낸 자료라 진짜 학생에게도 맞는다는 근거는 아니다.
 
+## AI 필기 종이(sheet)
+
+자료에 짚을 줄이 없거나 그려야 보이는 것을 비서가 쓰는 종이다. 학생의 쪽에 쓰지 않고 `sheets` 표에 따로 두므로, 글씨 인식과 글씨체 학습, 미리 준비에는 들어가지 않는다.
+
+```
+{ do: 'sheet', id, title, region }        편다. region은 질문한 줄
+{ do: 'put', sheet: id, at: 0, piece }    조각을 위에서 아래로 쓴다. 여섯까지
+{ do: 'fill', sheet: id, at: 0, file }    image 조각의 그림이 왔다. 차례를 기다리지 않는다
+{ do: 'point', sheet: id, at: 0, text, style }
+{ do: 'fold', sheet: id }
+```
+
+- **조각**(`Piece`)은 `shared/sheet.ts`의 `readPiece`로 확인한다. 틀린 조각은 버린다. 모델이 쓴 `{"draw":"flow", …}`, `{"write":…}`, `{"formula":…}`는 `pieceOf`가 조각으로 바꾸고, 자리와 방향은 "오른쪽 위" 같은 말도 알아듣는다.
+- **그래프의 식**은 `eval`하지 않고 `compile`이 읽는다. 수, `x`, `pi`, `e`, `+ - * / ^ ( )`, `abs sqrt sin cos tan exp log`(자연로그)만 쓴다. 곡선에서 벗어난 점은 곡선 위로 옮긴다.
+- **창구:** `GET sheet/list?note=`, `POST sheet/save`(한 장을 통째로), `POST sheet/state`(`{ noteId, id, state, place }`만), `POST sheet/remove`(`{ noteId, id }`).
+- 그린 결과(`items`)까지 저장하므로 다시 펼 때 AI를 부르지 않는다. 종이나 노트를 지우면 종이의 그림 파일도 지운다. 학생의 노트로 꺼낼 때는 그림 파일의 사본을 만든다.
+
 ## 시험
 
 `createApi(폴더, { gemini: { fakes: { … } }, areas })`로 가짜 응답과 영역을 바꿔 끼운다. 예는 `test/agent.test.mjs`에 있다. 사용자 PC와 같은 Node 22.18.0에서도 돌려 본다: `npx -y node@22.18.0 --test`. 화면까지 볼 때는 아래처럼 켠다.

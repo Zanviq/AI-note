@@ -10,7 +10,7 @@ import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
 import { createToolbar } from './toolbar.ts'
 import { askName, busy, esc, menu } from './ui.ts'
-import { HEAD, clampView, fitScale, toDocument, zoomAt, type View } from './view.ts'
+import { HEAD, MAX_ZOOM, MIN_ZOOM, clampView, fitScale, nextZoom, toDocument, zoomAt, type View } from './view.ts'
 
 type Change = { add: Item[]; remove: Item[] }
 /** 지금 쓰고 있는 포인터 하나 */
@@ -68,7 +68,6 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
             <button type="button" data-do="copy">복제</button>
             <button type="button" data-do="delete" class="danger">삭제</button>
           </div>
-          <button type="button" class="count" data-do="pages" aria-label="쪽 목록"></button>
           <div class="toolbar" role="toolbar" aria-label="필기 도구"></div>
         </div>
         <aside class="panel" aria-label="쪽 목록" hidden>
@@ -76,6 +75,15 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
           <ol></ol>
         </aside>
       </div>
+      <footer class="bar foot">
+        <button type="button" class="icon" data-do="prev" aria-label="이전 쪽" title="이전 쪽">${icon('up')}</button>
+        <button type="button" class="count" data-do="pages" title="쪽 목록"></button>
+        <button type="button" class="icon" data-do="next" aria-label="다음 쪽" title="다음 쪽">${icon('down')}</button>
+        <span></span>
+        <button type="button" class="icon" data-do="zoom-out" aria-label="축소" title="축소">${icon('minus')}</button>
+        <button type="button" class="zoom" data-do="zoom" title="배율 고르기"></button>
+        <button type="button" class="icon" data-do="zoom-in" aria-label="확대" title="확대">${icon('plus')}</button>
+      </footer>
     </div>`
 
   const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!
@@ -85,6 +93,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   const liveCtx = live.getContext('2d')!
   const selectionBar = $('.selection')
   const count = $('.count')
+  const percent = $('.zoom')
   const panel = $('.panel')
 
   let tops = pageTops(note.pages)
@@ -158,11 +167,25 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
         drawPage(baseCtx, page, on(page).filter((item) => !hidden.has(item)), note.paper,
           page.pdf === undefined ? undefined : pdf?.get(page.pdf, PAGE_W * view.s * dpr))
       })
-      count.textContent = `${here() + 1} / ${note.pages.length}`
+      showPlace()
       for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
       drawLive()
       placeText()
     })
+  }
+
+  /** 하단바의 쪽 번호와 배율 */
+  function showPlace() {
+    const page = here(), zoom = view.s / fitScale(size)
+    count.textContent = `${page + 1} / ${note.pages.length}`
+    count.ariaLabel = `${note.pages.length}쪽 중 ${page + 1}쪽, 쪽 목록`
+    percent.textContent = `${Math.round(zoom * 100)}%`
+    percent.ariaLabel = `배율 ${percent.textContent}, 고르기`
+    const end = clampView({ ...view, y: -Infinity }, size, tops.at(-1)!).y
+    $<HTMLButtonElement>('[data-do=prev]').disabled = view.y > HEAD - 1
+    $<HTMLButtonElement>('[data-do=next]').disabled = page === note.pages.length - 1 || view.y < end + 1
+    $<HTMLButtonElement>('[data-do=zoom-out]').disabled = zoom < MIN_ZOOM + 0.005
+    $<HTMLButtonElement>('[data-do=zoom-in]').disabled = zoom > MAX_ZOOM - 0.005
   }
 
   function drawOnPage(ctx: CanvasRenderingContext2D, item: Item, page: number, cache: boolean) {
@@ -588,6 +611,36 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     redraw()
   }, { passive: false })
 
+  // ---- 하단바 ----
+  /** 화면 가운데를 그대로 둔 채 배율을 바꾼다. 1은 화면 폭에 맞춘 크기다. */
+  function zoomTo(zoom: number) {
+    if (action) return
+    cancelAnimationFrame(fling)
+    view = clampView(zoomAt(view, (zoom * fitScale(size)) / view.s, size.w / 2, size.h / 2, size), size, tops.at(-1)!)
+    redraw()
+  }
+
+  function zoomMenu(anchor: Element) {
+    const now = percent.textContent
+    menu(anchor, [
+      { label: '한 쪽 전체 보기', run: () => {
+        const page = here()
+        zoomTo(Math.min(1, (size.h - HEAD - 16) / note.pages[page].h / fitScale(size)))
+        goTo(page)
+      } },
+      { label: '화면 폭에 맞추기 (100%)', checked: now === '100%', run: () => zoomTo(1) },
+      ...[1.5, 2, 3].map((zoom) => ({ label: `${zoom * 100}%`, checked: now === `${zoom * 100}%`, run: () => zoomTo(zoom) })),
+    ])
+  }
+
+  function turnPage(by: 1 | -1) {
+    if (action) return
+    let page = here() + by
+    // 쪽이 짧으면 가운데 쪽의 앞 쪽이 이미 맨 위에 있을 수 있다. 그때는 한 쪽 더 올라간다.
+    while (by < 0 && page > 0 && HEAD - tops[page] * view.s < view.y + 1) page--
+    goTo(Math.max(0, Math.min(note.pages.length - 1, page)))
+  }
+
   // ---- 쪽 ----
   function setPages(pages: Page[]) {
     note.pages = pages
@@ -720,6 +773,11 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (d.do === 'redo') step(redo, undo)
     if (d.do === 'rename') rename().catch(fail)
     if (d.do === 'add-page') addPage()
+    if (d.do === 'prev') turnPage(-1)
+    if (d.do === 'next') turnPage(1)
+    if (d.do === 'zoom-out') zoomTo(nextZoom(view.s / fitScale(size), -1))
+    if (d.do === 'zoom-in') zoomTo(nextZoom(view.s / fitScale(size), 1))
+    if (d.do === 'zoom') zoomMenu(b)
     if (d.do === 'more') {
       commitText()
       menu(b, [

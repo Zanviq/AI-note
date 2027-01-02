@@ -1,10 +1,10 @@
 import type { Ask, AskEvent } from '../../shared/agent.ts'
-import { agentStatus, ask } from '../agent.ts'
+import { ask } from '../agent.ts'
 import { newId } from '../api.ts'
-import { PAGE_W, bounds, within, type Spot } from '../ink.ts'
+import { PAGE_W, bounds, union, within, type Box, type Spot } from '../ink.ts'
 import { toDocument } from '../view.ts'
 import { scanPage, type Desk } from './desk.ts'
-import { lineAt } from './scan.ts'
+import { lineAt, snug } from './scan.ts'
 import { createTaps, type Taps } from './taps.ts'
 import { createTutor } from './tutor.ts'
 
@@ -15,7 +15,6 @@ let source: (question: Ask, signal: AbortSignal) => AsyncIterable<AskEvent> = as
 /** 대본을 다른 곳에서 가져온다. 시험과 시연에 쓴다. */
 export const useSource = (next: typeof source) => {
   source = next
-  ready = true
 }
 
 const listeners = new Set<(busy: boolean) => void>()
@@ -36,14 +35,13 @@ export function onDesk(run: (desk: Desk) => (() => void) | void) {
   arrivals.set(run, desk ? run(desk) : undefined)
 }
 
-/** 물어볼 수 없으면(키가 없거나 서버가 쉬면) 톡톡을 가로채지 않고 점을 남긴다. */
-let ready = false
-const check = () => agentStatus().then((status) => { ready = source !== ask || status.ready }, () => { ready = source !== ask })
+const HINT_MS = 4000
+/** 둘러 그린 것이 이보다 납작하면 밑줄을 그은 것이다. 그 위의 줄을 묻는다. */
+const FLAT = 16
 
-/** 편집기가 한 번 부른다. Ink는 아직 글씨인지 톡톡인지 모르는 점이다. */
-export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { taps: Taps<Ink>; pen: (type: string) => void; close: () => void } {
+/** 편집기가 한 번 부른다. Ink는 아직 글씨인지 톡톡인지 모르는 점이다. 지금 답할 수 없으면 그 까닭이 말풍선에 나온다. */
+export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { taps: Taps<Ink>; pen: (type: string) => void; hint: (text?: string) => void; askAt: (loop: Spot[], pageId: string) => void; close: () => void } {
   desk = next
-  check()
   let found: Pick<Ask, 'region' | 'at'> | null = null
   let pen = false
   const detach = tutor.attach(next)
@@ -61,7 +59,7 @@ export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { t
     commit,
     cancel: () => tutor.close(),
     allow(spot) {
-      const on = ready && spotOn(spot)
+      const on = spotOn(spot)
       return !!on && (on.page.pdf !== undefined || next.items(on.page.id).some((item) => within(bounds(item), on.at, reach())))
     },
     aim(spot, first, loose) {
@@ -77,11 +75,48 @@ export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void): { t
       if (found) openAsk({ id: newId(), blockIds: [], ...found }, { pen })
     },
   })
+  const note = document.createElement('p')
+  note.className = 'hint'
+  note.role = 'status'
+  let hiding = 0
+  /** 누른 것이 왜 안 되는지, 어떻게 하면 되는지 잠깐 알린다. */
+  function hint(text = '') {
+    clearTimeout(hiding)
+    note.textContent = text
+    note.remove()
+    if (!text) return
+    next.el.append(note)
+    hiding = window.setTimeout(() => note.remove(), HINT_MS)
+  }
+
+  let last = { key: '', at: 0 }
+  /** 물어보기 도구로 누르거나(점 하나) 둘러 그린 곳(쪽 좌표)의 글을 묻는다. */
+  function askAt(loop: Spot[], pageId: string) {
+    const page = next.note.pages.find((p) => p.id === pageId)
+    if (!page) return
+    const scan = scanPage(next, page)
+    if (!scan) return hint('PDF를 아직 펼치는 중이에요. 잠시 뒤에 다시 눌러 주세요.')
+    const area = union(loop.map((p) => ({ ...p, w: 0, h: 0 })))
+    const middle = { x: area.x + area.w / 2, y: area.y + area.h / 2 }
+    let box: Box | null, at: Spot | undefined
+    if (loop.length === 1) {
+      at = { x: Math.round(middle.x), y: Math.round(middle.y) }
+      box = lineAt(scan, at, Math.max(14, reach() * 1.6))
+    } else box = area.h > FLAT ? snug(scan, area) : lineAt(scan, { x: middle.x, y: middle.y - 14 }, 20)
+    if (!box) return hint('여기에는 글이 없어요. 궁금한 글이나 손글씨를 눌러 주세요.')
+    const key = [pageId, box.x, box.y, box.w].join(), now = performance.now()
+    if (key === last.key && now - last.at < 700) return // 습관대로 두 번 눌러도 한 번만 묻는다
+    last = { key, at: now }
+    hint()
+    openAsk({ id: newId(), blockIds: [], region: { noteId: next.note.id, pageId, box }, at }, { pen })
+  }
+
   return {
-    taps,
+    taps, hint, askAt,
     pen: (type) => { pen = type === 'pen' },
     close() {
       taps.flush()
+      hint()
       for (const [run, leave] of arrivals) {
         leave?.()
         arrivals.set(run, undefined)

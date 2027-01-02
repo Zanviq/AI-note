@@ -34,12 +34,20 @@ const SKIM_CHARS = 24_000 // 한 번에 훑는 글자 수
 const SKIM_MAX = 120      // 한 번에 훑는 묶음 수
 const CLOSE = 40          // 뜻이 가까운 것 가운데 훑는 수
 const CONTENTS = 60
+const UNSURE = 0.8        // 짚은 글이 이보다 흐리게 읽혔으면 다시 읽는다
 const DECISION = 'gemini-decision-2'
 const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
 
 const keyOf = (r: { noteId: string; pageId: string }) => `${r.noteId}/${r.pageId}`
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 const textOf = (steps: Step[]) => steps.flatMap((s) => (s.do === 'say' || s.do === 'write' ? s.text : [])).join(' ')
+
+const pairs = (text: string) => { const t = text.replace(/[^\p{L}\p{N}]/gu, ''); return Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)) }
+/** 글자 대부분이 앞에서 한 말에 이미 나왔는가 */
+function repeats(text: string, said: string[]) {
+  const before = new Set(said.flatMap(pairs)), now = pairs(text)
+  return now.length > 0 && now.filter((pair) => before.has(pair)).length / now.length > 0.55
+}
 
 /** LaTeX의 역슬래시를 한 번만 쓴 것(\rightarrow, \frac)을 줄바꿈 같은 제어 글자로 읽지 않게 두 번으로 고친다. */
 const escaped = (text: string) =>
@@ -124,7 +132,7 @@ function createEngine(ctx: Ctx) {
   /** 보여 준 줄 하나하나가 이 질문에서 짚을 만한 줄인지 확률로 받아 둔다. 답을 쓰는 동안 함께 돈다. */
   const rate = (question: string, { lines }: Sheet, signal: AbortSignal) =>
     decide('answer.rate', `[학생의 질문]\n${question}\n\n[자료]\n${[...lines].map(([id, b]) => `${id}: ${b.text}`).join('\n')}`,
-      Object.fromEntries([...lines.keys()].map((id) => [id, `선생님이 학생의 질문에 답하면서 근거로 ${id} 줄을 짚는다면 알맞은가?`])), signal)
+      Object.fromEntries([...lines.keys()].map((id) => [id, `선생님이 학생의 질문에 답하면서 ${id} 줄을 짚는다면 알맞은가? 답의 근거이거나, 질문이 까닭을 묻는 바로 그 사실이 적힌 줄이면 알맞다.`])), signal)
       .catch(() => undefined)
 
   async function* answer(ask: Ask, signal: AbortSignal): AsyncGenerator<Step, Outcome> {
@@ -143,14 +151,16 @@ function createEngine(ctx: Ctx) {
       target = own.filter((b) => ids.has(b.id))
       if (!target.length) target = own.filter((b) => overlaps(b.box, box))
     }
-    look()
     yield { do: 'status', text: '노트를 살펴보고 있어요' }
-    if (!target.length && !ask.text?.trim()) {
-      // 방금 쓴 글
-      await readNow(ctx, { noteId, pageId })
-      signal.throwIfAborted()
+    // 방금 쓴 글까지 이 컴퓨터에서 읽는다. 새로 쓴 것이 없으면 바로 끝난다.
+    await readNow(ctx, { noteId, pageId }, true)
+    look()
+    if (!ask.text?.trim() && (!target.length || target.some((b) => b.confidence < UNSURE))) {
+      // 흐리게 읽혔으면 질문을 잘못 알아듣지 않게 Gemini가 읽은 것을 조금 기다린다.
+      await within(3000, readNow(ctx, { noteId, pageId }))
       look()
     }
+    signal.throwIfAborted()
     const typed = ask.text?.trim() ?? ''
     const picked = target.map((b) => b.text).join(' ')
     if (!asked || (!typed && !picked)) {
@@ -221,7 +231,8 @@ function createEngine(ctx: Ctx) {
         related: history.related(question), struggles: history.struggles(), last,
       })
       for (const block of view.lines.values()) reads.set(keyOf(block), { noteId: block.noteId, pageId: block.pageId })
-      const lines = [...view.lines.values()]
+      // 낱말을 눌렀으면 그 줄에 뜻이 적혀 있을 수 있다. 그 밖에는 짚은 글 자체가 근거가 되지 않는다.
+      const lines = [...(word ? target : []), ...view.lines.values()]
       names = new Map([...view.lines].map(([name, block]) => [block, name]))
       rated = rate(context, view, signal)
       const clean = cleaner(view, pages, asked)
@@ -250,7 +261,7 @@ function createEngine(ctx: Ctx) {
         if (typeof line.show === 'string') {
           if (outcome.found === 'no') continue
           const spots = locate(view.lines.get(line.show.match(/L\d+/)?.[0] ?? ''), typeof line.quote === 'string' ? line.quote : '', lines)
-            .filter(({ block }) => !target.includes(block))
+            .filter(({ block }) => word || !target.includes(block))
           const scores = spots.length ? await within(1200, rated) : undefined
           const score = Math.max(...spots.map(({ block }) => scores?.[names.get(block)!]?.noul ?? 0.5))
           // 글자가 자료에 없거나 질문과 맞지 않는 줄이면 짚지 않고, 그곳을 가리키는 말도 하지 않는다.
@@ -263,7 +274,7 @@ function createEngine(ctx: Ctx) {
           if (keyOf(at) !== open) yield { do: 'go', ...regions[0] }
           open = keyOf(at)
           const text = clean(line.say)
-          if (text) yield say(text, regions)
+          if (text && !repeats(text, said)) yield say(text, regions)
           const wanted = (STYLES.includes(line.style as string) ? line.style : 'underline') as MarkStyle
           // 구절은 학생이 중요한 곳에, 낱말은 용어에 쓰는 방식으로 긋는다.
           const style = (wanted === 'circle' ? styles.term : styles.important)?.style ?? wanted

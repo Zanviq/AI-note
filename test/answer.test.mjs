@@ -234,7 +234,7 @@ test('일부만 있으면 답부터 말하고, 없는 것은 정해진 말로 �
   const app = start(t, [[{ ...plan, found: 'partial', lacks: '까닭' }, { say: '안쪽도 변하기 때문이에요. 까닭만 자료에 있어요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '까닭만 나와 있어요.' }]])
   const { steps, kinds } = await app.ask('calc/7', { text: '왜 안쪽도 미분해?' })
   assert.equal(kinds, 'say go say mark back')
-  assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있고 까닭은 없어요.'])
+  assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있어서 까닭은 제가 보탰어요.'])
 })
 
 test('말없이 짚거나 쓰기만 한 답을 실패로 알리지 않는다', async (t) => {
@@ -272,7 +272,7 @@ test('뜻만 물으면 화면을 옮기거나 긋지 않고 출처만 남긴다'
   assert.equal(kinds, 'say say')
   assert.deepEqual([steps[1].text, steps[1].refs[0].pageId, outcome.found], ['', 'p4', 'yes'])
   // 말없이 여백에 쓰려 했으면 그 글을 말하고, 쓰지 않은 근거는 대신 찾아 붙이지 않는다.
-  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['', '미분 규칙', '자료에는 일부만 나와 있어요.'])
+  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['', '미분 규칙', '자료에는 일부만 있어서 나머지는 제가 보탰어요.'])
   assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['미분 규칙이에요.'])
 })
 

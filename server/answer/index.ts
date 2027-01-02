@@ -318,7 +318,7 @@ function createEngine(ctx: Ctx) {
           stay = outcome.intent === 'meaning' && !/왜|까닭|이유/.test(question)
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
           if (outcome.found === 'partial') {
-            lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
+            lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있어서 까닭은 제가 보탰어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있어서 방법은 제가 보탰어요.' : '자료에는 여기까지만 있어서 나머지는 제가 보탰어요.'
           }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
           // 적힌 글을 묻거나 인사를 건넨 것이면 자료에 있고 없음을 따지지 않는다.
@@ -403,7 +403,7 @@ function createEngine(ctx: Ctx) {
       // 말풍선에서 끝나는 답이므로 여백에 쓰지 않는다. 말이 없었으면 쓰려던 글을 말한다.
       const [first] = adds.splice(0)
       if (!said.length && first) yield say(first.text)
-      if (lacks && marks && said.length) yield say('자료에는 일부만 나와 있어요.')
+      if (lacks && marks && said.length) yield say('자료에는 일부만 있어서 나머지는 제가 보탰어요.')
     }
     if (lacks && !marks && said.length) yield say('자료에서 확실한 근거는 찾지 못했어요.')
     if (!said.length && outcome.intent === 'read') {

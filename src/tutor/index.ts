@@ -48,6 +48,8 @@ const FLAT = 16
 const SPECK = 14
 /** 줄의 위아래로 이만큼 벗어나도 그 줄을 누른 것이다. */
 const UNDER = 18
+/** 글자 사이를 눌렀을 때 옆 글자를 찾는 거리 */
+const GAP = 45
 
 /** 편집기가 한 번 부른다. Ink는 아직 글씨인지 톡톡인지 모르는 점이다. 지금 답할 수 없으면 그 까닭이 말풍선에 나온다. */
 export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void, retract: (ink: Ink) => void, sweep: (inks: Ink[]) => void): { taps: Taps<Ink>; pen: (type: string) => void; hint: (text?: string) => void; askAt: (loop: Spot[], pageId: string) => void; close: () => void } {
@@ -65,7 +67,19 @@ export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void, retr
     return page && { page, at: { x: Math.round(x), y: Math.round(y - next.top(page.id)!) } }
   }
 
+  const around = (box: Box) => ({ ...box, y: box.y - UNDER, h: box.h + UNDER * 2 })
+
   const taps = createTaps<Ink>({
+    line(spot) {
+      const on = spotOn(spot)
+      const scan = on && scanPage(next, on.page, { x: 0, y: on.at.y - 90, w: PAGE_W, h: 180 })
+      const box = scan && (lineAt(scan, on.at, UNDER) ?? lineAt(scan, on.at, GAP))
+      if (!box || Math.max(box.w, box.h) < SPECK) return null
+      return (other) => {
+        const there = spotOn(other)
+        return there?.page === on.page && within(around(box), there.at, 0)
+      }
+    },
     commit, retract, sweep,
     cancel: () => tutor.close(),
     allow(spot) {
@@ -79,7 +93,7 @@ export function attachTutor<Ink>(next: Desk, commit: (inks: Ink[]) => void, retr
       const box = scan && (lineAt(scan, on.at, reach()) ?? lineAt(scan, before.at, reach())) // 두 번째가 글을 살짝 벗어나도 첫 번째가 짚은 줄이다
       if (!box || Math.max(box.w, box.h) < SPECK) return false
       // 글 바로 아래를 누르는 일은 흔하지만, 옆에 찍은 두 점은 쌍점이나 말줄임표다.
-      const tall = { ...box, y: box.y - UNDER, h: box.h + UNDER * 2 }
+      const tall = around(box)
       if (loose && !(within(tall, on.at, 2) && within(tall, before.at, 2))) return false
       found = { region: { noteId: next.note.id, pageId: on.page.id, box }, at: on.at }
       return true

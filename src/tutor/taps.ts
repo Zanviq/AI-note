@@ -17,10 +17,10 @@ const LOOSE_PX = 7
 /** 방금 이 근처에 글씨를 썼으면 마침표나 쌍점을 찍는 중이다. */
 const WRITING_MS = 450, WRITING_PX = 90
 /**
- * 톡톡이 열렸을 때, 바로 앞서 빗나간 톡이 남긴 점도 함께 지운다. 잇달아 누르고 가까이 있는 점만이다.
- * 글씨를 쓰고 얼마 안 되어 찍은 점은 물음표나 쌍점의 점일 수 있으므로 남긴다.
+ * 톡톡이 열렸을 때, 바로 앞서 빗나간 톡톡이 남긴 점 두 개도 함께 지운다.
+ * 이미 쓴 줄 위나 바로 아래를 잇달아 두 번만 누른 것이라야 한다. 점 하나, 세 점, 줄 끝이나 옆에 찍은 점은 글씨일 수 있으므로 남긴다.
  */
-const MISS_MS = 4000, MISS_PX = 160, CALM_MS = 1500
+const MISS_MS = 4000, MISS_PX = 160, CALM_MS = 1500, RUN_MS = 900, RUN_PX = 60
 /** 두 번 톡 한 뒤 바로 옆에 또 점을 찍으면 말줄임표다. */
 const MORE_MS = 320, MORE_PX = 40, SAME_PX = 7
 
@@ -39,6 +39,8 @@ export function createTaps<Ink>(on: {
   ask: () => void
   /** 글씨로 남겼던 점이 톡톡의 첫 번째였다. */
   retract: (ink: Ink) => void
+  /** 그 자리의 글 한 줄. 어떤 자리가 그 줄의 위나 바로 아래인지 답하는 함수로 준다. 글이 없으면 null. */
+  line: (spot: Spot) => ((spot: Spot) => boolean) | null
   /** 빗나간 톡이 남긴 점들. 아닐 수도 있으니 되돌릴 수 있게 지운다. */
   sweep: (inks: Ink[]) => void
   /** 톡톡인 줄 알았는데 글씨였다. */
@@ -48,7 +50,8 @@ export function createTaps<Ink>(on: {
   let late: { touch: Touch; ink?: Ink } | null = null
   let asked: { touch: Touch; inks: Ink[] } | null = null
   let wrote: { spot: Spot; at: number } | null = null
-  let misses: { touch: Touch; ink: Ink }[] = []
+  /** line은 첫 점을 찍을 때 그 자리에 있던 줄, over는 모든 점이 그 줄에 걸렸는지 */
+  let runs: { dots: { touch: Touch; ink: Ink }[]; line: ((spot: Spot) => boolean) | null; over: boolean }[] = []
   /** 마지막으로 획(점이 아닌 글씨)을 쓴 시각 */
   let strokeAt = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -64,20 +67,28 @@ export function createTaps<Ink>(on: {
     on.commit([ink])
   }
 
-  /** 글씨로 남는 점을 적어 둔다. */
+  /** 글씨로 남는 점을 잇달아 찍은 것끼리 묶어 적어 둔다. 종이에 그리기 전에 불러야 그 점이 줄에 섞이지 않는다. */
   function miss(touch: Touch, ink?: Ink) {
     if (ink === undefined) return
-    const last = misses.at(-1)
-    if (last && (touch.from - last.touch.to > MISS_MS || far(last.touch, touch) > MISS_PX)) misses = []
-    if (touch.from - strokeAt > CALM_MS) misses.push({ touch, ink })
+    runs = runs.filter((run) => touch.from - run.dots.at(-1)!.touch.to <= MISS_MS)
+    const run = runs.at(-1), last = run?.dots.at(-1)!
+    if (run && touch.from - last.touch.to <= RUN_MS && far(last.touch, touch) <= RUN_PX) {
+      run.dots.push({ touch, ink })
+      run.over &&= run.line!(touch)
+    } else {
+      const line = touch.from - strokeAt > CALM_MS ? on.line(touch) : null
+      runs.push({ dots: [{ touch, ink }], line, over: !!line?.(touch) })
+    }
   }
 
   function open(touch: Touch, inks: (Ink | undefined)[]) {
     asked = { touch, inks: inks.filter((i) => i !== undefined) }
-    const last = misses.at(-1)
-    const near = last && touch.from - last.touch.to <= MISS_MS ? misses.filter((m) => !inks.includes(m.ink) && far(m.touch, touch) <= MISS_PX) : []
-    misses = []
-    if (near.length) on.sweep(near.map((m) => m.ink))
+    const gone = runs.flatMap(({ dots, over }) => {
+      const rest = dots.filter((dot) => !inks.includes(dot.ink))
+      return over && rest.length === 2 && rest.every((dot) => touch.from - dot.touch.to <= MISS_MS && far(dot.touch, touch) <= MISS_PX) ? rest.map((dot) => dot.ink) : []
+    })
+    runs = []
+    if (gone.length) on.sweep(gone)
     on.ask()
   }
 
@@ -108,7 +119,7 @@ export function createTaps<Ink>(on: {
       if (!tap) {
         flush()
         late = null
-        misses = []
+        runs = []
         strokeAt = touch.to
         wrote = { spot: touch, at: touch.to }
         return false

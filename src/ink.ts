@@ -299,6 +299,12 @@ function picture(file: string) {
   return img.complete && img.naturalWidth ? img : undefined
 }
 
+/** 사진이 다 오면 끝난다. 한 번만 그리고 마는 곳에서 먼저 기다린다. 받지 못해도 끝난다. */
+export async function pictureReady(file: string) {
+  picture(file)
+  await pictures.get(file)!.decode().catch(() => {})
+}
+
 /** 쪽 좌표로 맞춘 ctx에 하나를 그린다. 쓰는 중인 획은 계속 바뀌므로 cache를 끈다. */
 export function drawItem(ctx: CanvasRenderingContext2D, item: Item, cache = true) {
   if (item.tool === 'image') {

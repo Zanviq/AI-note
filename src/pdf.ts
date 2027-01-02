@@ -116,6 +116,8 @@ export async function openPdf(source: string | ArrayBuffer, onReady = () => {}) 
       return canvas
     },
     cover: () => render(doc, 1, 480),
+    /** 한 번만 쓸 그림 */
+    picture: (number: number, width: number) => render(doc, number, width),
     close() {
       closed = true
       task.destroy()

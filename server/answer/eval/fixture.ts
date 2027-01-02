@@ -11,7 +11,7 @@ const SIZE = 22
 export function corpus(text = readFileSync(new URL('corpus.txt', import.meta.url), 'utf8')) {
   const pages: { noteId: string; pageId: string; title: string; number: number; blocks: Block[] }[] = []
   let note = { id: '', title: '', source: 'ink' as Block['source'] }
-  for (const raw of text.split('\n')) {
+  for (const raw of text.split(/\r?\n/)) {
     if (!raw.trim()) continue
     if (raw.startsWith('@ ')) {
       const [id, title, source] = raw.slice(2).split(' | ')

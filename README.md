@@ -15,6 +15,7 @@ npm install
 npm run dev      # 개발 서버. 화면에 나오는 Network 주소로 태블릿에서도 열 수 있다
 npm test
 npm run build && npm start   # 배포용 실행 (PORT, 기본 3000)
+npm run live     # 서버를 켜 두고, GitHub의 main이 바뀌면 15초 안팎으로 받아 빌드한다. 화면은 새로고침하면 된다
 ```
 
 노트는 `data/notes.db`(SQLite)에, PDF와 사진은 `data/files`에 저장된다. 백업할 때는 `data` 폴더를 통째로 복사한다. 위치는 `DATA_DIR`로 바꾼다.

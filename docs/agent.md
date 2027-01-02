@@ -54,7 +54,7 @@ export const recognizeArea: Area = {
 | 함수 | 하는 일 |
 |---|---|
 | `answer(ctx, ask, signal)` (`server/answer`) | 대본을 한 줄씩 만든다. 미리 준비도 이것을 부른다 |
-| `recall(ctx, ask)` (`server/foresee`) | 준비해 둔 대본. 없거나 낡았으면 `undefined` |
+| `recall(ctx, ask)` (`server/foresee`) | 준비해 둔 대본. 만드는 중이면 `AsyncIterable`도 된다. 없거나 낡았으면 `undefined` |
 | `habits(ctx)` (`server/style`) | 그 학생이 강조하는 방식 |
 
 화면에서는 `src/agent.ts`의 `ask`, `agentStatus`, `agent`를 쓴다.

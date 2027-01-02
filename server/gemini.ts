@@ -16,6 +16,7 @@ const PRICES: Record<string, [number, number, number]> = {
   'gemini-3.5-flash-lite': [0.3, 0.03, 2.5],
   'gemini-3.1-flash-lite': [0.25, 0.025, 1.5],
   'gemini-embedding-2': [0.2, 0.2, 0],
+  'gemini-decision-2': [0.1, 0.1, 0],
 }
 
 export class AiError extends Error {
@@ -221,7 +222,8 @@ export function createGemini(db: DatabaseSync, { key, fakes, fetch: send = fetch
         problem = error
         throw error
       } finally {
-        record(use, model, start, undefined, result?.usageMetadata, problem)
+        record(use, model, start, undefined,
+          result?.usageMetadata ?? { promptTokenCount: result?.usage?.total_input_tokens }, problem)
       }
     },
     /** 뜻이 가까운 글을 찾는 벡터. 길이가 1이라 내적이 곧 비슷한 정도다. 질문은 query, 찾을 글은 document로 만든다. */

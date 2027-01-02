@@ -220,6 +220,14 @@ test('Gemini의 답을 이어 받고 값과 시간을 남긴다', async (t) => {
   assert.ok(Math.abs(row.usd - 0.0008) < 1e-9 && row.firstMs !== null)
 })
 
+test('다른 이름으로 오는 사용량도 값으로 남긴다', async (t) => {
+  const fetch = network(new Response(JSON.stringify({ usage: { total_input_tokens: 1000 } })))
+  const app = start(t, { gemini: { key: 'k', fetch } })
+  await app.gemini.raw({ use: 'x', model: 'gemini-decision-2', path: 'decisions', body: {} })
+  const row = app.db.prepare('SELECT inTokens, usd FROM ai_calls').get()
+  assert.deepEqual([row.inTokens, row.usd], [1000, 0.0001])
+})
+
 test('끝나지 않은 답과 틀린 키를 알아본다', async (t) => {
   const cut = () => new Response(line({ candidates: [{ content: { parts: [{ text: '반' }] } }] }))
   const fetch = network(cut, bad(400, { error: { details: [{ reason: 'API_KEY_INVALID' }] } }))

@@ -54,6 +54,9 @@ const jobs = {
       return drawInk(strokes, box, scale, 10, 3)
     })))
   },
+  figure({ strokes, box }: Line) {
+    return png(drawInk(strokes, box, Math.min(2, 768 / Math.max(box.w, box.h)), 12, 3))
+  },
   async text(path: string, page: number) {
     return (await pdfOf(path)).read(page)
   },

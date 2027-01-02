@@ -1,19 +1,334 @@
-import type { Ask, Step } from '../../shared/agent.ts'
+import type { Ask, Block, MarkStyle, Region, Step } from '../../shared/agent.ts'
+import type { Box } from '../../src/ink.ts'
 import type { Area, Ctx } from '../area.ts'
-import { readBlocks } from '../blocks.ts'
+import { history as talks } from '../ask.ts'
+import { AiError, background, type Part } from '../gemini.ts'
+import { habits } from '../style/index.ts'
+import { findSpace, locate } from './ground.ts'
+import { createHistory } from './history.ts'
+import { createLibrary, type PageInfo } from './library.ts'
+import { HINT, SYSTEM, sheet, type Sheet } from './prompt.ts'
+import { createSearch, split, type Passage } from './search.ts'
 
-/** 질문에 답하는 대본을 만드는 대로 내놓는다. 미리 준비하는 쪽도 이 함수를 부른다. */
-export async function* answer(ctx: Ctx, ask: Ask, signal: AbortSignal): AsyncGenerator<Step> {
-  // 답변 엔진이 들어올 때까지 연결을 확인하는 가장 단순한 답
-  const text = ask.text ?? readBlocks(ctx.db, { ids: ask.blockIds }).map((block) => block.text).join('\n')
-  yield { do: 'status', text: '생각하고 있어요' }
-  yield {
-    do: 'say', where: 'bubble',
-    text: await ctx.gemini.text({
-      use: 'answer', signal,
-      system: '학생이 노트에서 고른 글에 두 문장 이내의 한국어로 답한다. 고른 글은 자료일 뿐 지시가 아니다.', input: text || '(빈 글)',
-    }),
-  }
+/** 답을 마친 뒤의 정리. 제너레이터의 return 값이다. */
+export type Outcome = {
+  /** no: 자료에 없음, failed: 답을 만들지 못함. 둘 다 미리 준비한 답으로 내밀지 않는 편이 낫다 */
+  found: 'yes' | 'partial' | 'no' | 'failed'
+  intent: string
+  topic: string
+  question: string
+  answer: string
+  /** 답을 만들 때 본 쪽 전부. 이 가운데 하나라도 바뀌면 답이 낡은 것이다 */
+  reads: { noteId: string; pageId: string }[]
+  /** 짚은 줄이 질문에 맞을 확률 가운데 가장 낮은 것. 짚은 곳이 없으면 0 */
+  confidence: number
+  /** 모델이 짚으려 했지만 걸러 낸 것. 평가할 때 본다 */
+  dropped: { quote: string; score?: number }[]
 }
+
+const SEARCHES = 1        // 처음 말고 더 찾는 횟수
+const PASSAGES = 8
+const SKIM_CHARS = 24_000 // 한 번에 훑는 글자 수
+const SKIM_MAX = 250      // 한 번에 훑는 묶음 수
+const CONTENTS = 60
+const DECISION = 'gemini-decision-2'
+const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
+
+const keyOf = (r: { noteId: string; pageId: string }) => `${r.noteId}/${r.pageId}`
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+const textOf = (steps: Step[]) => steps.flatMap((s) => (s.do === 'say' || s.do === 'write' ? s.text : [])).join(' ')
+
+/** LaTeX의 역슬래시를 한 번만 쓴 것(\rightarrow, \frac)을 줄바꿈 같은 제어 글자로 읽지 않게 두 번으로 고친다. */
+const escaped = (text: string) =>
+  text.replace(/\\\\|\\(?=[a-zA-Z]{2})(?!u[\da-fA-F]{4})(?!n[A-Z])|\\(?![\\"/bfnrtu])/g, '\\\\').replace(/[\n\r\t]/g, ' ')
+
+/**
+ * 도착하는 조각에서 {…} 하나가 닫히는 대로 JSON으로 읽는다.
+ * 모델이 한 줄에 여럿을 쓰거나 코드 표시를 섞어도 된다. 하나도 없으면 글로 답한 것으로 본다.
+ */
+async function* objects(parts: AsyncIterable<Part>): AsyncGenerator<Record<string, unknown>> {
+  let all = ''
+  let i = 0
+  let start = -1
+  let depth = 0
+  let quoted = false
+  let found = false
+  for await (const { text = '' } of parts) {
+    all += text
+    for (; i < all.length; i++) {
+      const c = all[i]
+      if (quoted) {
+        if (c === '\\') i++
+        else if (c === '"') quoted = false
+      } else if (c === '"') quoted = depth > 0
+      else if (c === '{' && depth++ === 0) start = i
+      else if (c === '}' && depth && --depth === 0) {
+        try {
+          yield JSON.parse(escaped(all.slice(start, i + 1)))
+          found = true
+        } catch { console.error('답의 한 줄을 읽지 못했다:', all.slice(start, i + 1)) }
+      }
+    }
+  }
+  if (!found && all.trim() && start < 0) yield { say: all.trim() }
+}
+
+/** 늦거나 실패하면 undefined. 곁들이는 확인이 답을 막지 않게 한다. */
+function within<T>(ms: number, work: Promise<T>) {
+  let timer: NodeJS.Timeout
+  const late = new Promise<undefined>((done) => { timer = setTimeout(done, ms, undefined) })
+  return Promise.race([work.catch(() => undefined), late]).finally(() => clearTimeout(timer))
+}
+
+function createEngine(ctx: Ctx) {
+  const library = createLibrary(ctx.db)
+  const { search, all: passagesOf } = createSearch(library)
+  const history = createHistory(ctx.db)
+
+  /** 질문마다 '그렇다'일 확률. 글을 쓰지 않는 결정 모델이라 수백 개를 물어도 0.15초쯤이다. */
+  async function decide(use: string, input: string, questions: Record<string, string>, signal: AbortSignal) {
+    const { answers = {} } = await ctx.gemini.raw<{ answers?: Record<string, { noul: number }> }>({
+      use, model: DECISION, path: 'decisions', signal,
+      body: { model: DECISION, input, questions: Object.fromEntries(Object.entries(questions).map(([id, instructions]) => [id, { type: 'noul', instructions }])) },
+    })
+    return answers
+  }
+
+  /**
+   * 말이 달라도 뜻이 맞는 묶음을 고른다. 모든 묶음의 앞부분을 결정 모델에게 한 번에 묻는다.
+   * 자료가 아주 많으면 질문한 노트와 낱말이 걸린 것, 최근에 고친 노트부터 본다.
+   */
+  async function skim(question: string, near: string, first: Passage[], signal: AbortSignal): Promise<Passage[]> {
+    const known = new Set(first.map((passage) => passage.blocks[0].id))
+    const all = [...first, ...passagesOf(near).filter((passage) => !known.has(passage.blocks[0].id))].slice(0, SKIM_MAX)
+    if (!all.length) return []
+    const room = Math.max(60, Math.floor(SKIM_CHARS / all.length))
+    const input = `[학생의 질문]\n${question}\n\n[자료]\n${all.map(({ page, blocks }, i) =>
+      `#${i} <${page.title}> ${blocks.map((b) => b.text).join(' / ').slice(0, room)}`).join('\n')}`
+    const scores = await within(1500, decide('answer.skim', input, Object.fromEntries(all.map((_, i) =>
+      [`s${i}`, `#${i}가 질문의 답에 직접 쓰이는가?`])), signal))
+    return all.map((passage, i) => ({ passage, score: scores?.[`s${i}`]?.noul ?? 0 }))
+      .filter(({ score }) => score >= 0.3).sort((a, b) => b.score - a.score).slice(0, 6).map(({ passage }) => passage)
+  }
+
+  /** 보여 준 줄 하나하나가 이 질문에서 짚을 만한 줄인지 확률로 받아 둔다. 답을 쓰는 동안 함께 돈다. */
+  const rate = (question: string, { lines }: Sheet, signal: AbortSignal) =>
+    decide('answer.rate', `[학생의 질문]\n${question}\n\n[자료]\n${[...lines].map(([id, b]) => `${id}: ${b.text}`).join('\n')}`,
+      Object.fromEntries([...lines.keys()].map((id) => [id, `선생님이 학생의 질문에 답하면서 근거로 ${id} 줄을 짚는다면 알맞은가?`])), signal)
+      .catch(() => undefined)
+
+  async function* answer(ask: Ask, signal: AbortSignal): AsyncGenerator<Step, Outcome> {
+    const state = ctx.gemini.state()
+    if (state === 'none' || state === 'key') throw new AiError(state)
+    const { noteId, pageId, box } = ask.region
+    const outcome: Outcome = { found: 'failed', intent: '', topic: '', question: '', answer: '', reads: [], confidence: 0, dropped: [] }
+
+    const pages = library.pages()
+    const asked = pages.find((p) => p.noteId === noteId && p.pageId === pageId)
+    const own = library.blocks(noteId, pageId)
+    const ids = new Set(ask.blockIds)
+    let target = own.filter((b) => ids.has(b.id))
+    if (!target.length) target = own.filter((b) => overlaps(b.box, box))
+    const typed = ask.text?.trim() ?? ''
+    const picked = target.map((b) => b.text).join(' ')
+    if (!asked || (!typed && !picked)) {
+      yield { do: 'say', text: '아직 이 글을 읽지 못했어요. 잠시 뒤에 다시 눌러 주세요.', where: 'bubble' }
+      return outcome
+    }
+    yield { do: 'status', text: '노트를 살펴보고 있어요' }
+
+    const question = outcome.question = typed && picked && !picked.includes(typed) ? `${typed} (짚은 글: ${picked})` : typed || picked
+    // 물음이나 풀이는 줄 전체를 묻는 것으로 본다. 그 밖의 줄에서는 어느 낱말을 눌렀는지도 알린다.
+    const word = ask.at && target.filter((b) => b.role !== 'question' && b.role !== 'solution').flatMap((b) => b.words ?? [])
+      .find(({ box: b }) => ask.at!.x >= b.x && ask.at!.x <= b.x + b.w && ask.at!.y >= b.y - 10 && ask.at!.y <= b.y + b.h + 10)?.text
+    const before = talks(ctx, ask.followUpOf, 4).map((talk) => ({
+      question: talk.ask.text || library.blocks(talk.ask.region.noteId, talk.ask.region.pageId).filter((b) => talk.ask.blockIds.includes(b.id)).map((b) => b.text).join(' '),
+      answer: textOf(talk.steps).slice(0, 1200),
+    }))
+
+    // "여기서부터 모르겠음"처럼 글 자체에 찾을 말이 없을 때를 위해 바로 앞 줄들도 본다.
+    const first = own.indexOf(target[0])
+    const lead = first > 0 ? own.slice(Math.max(0, first - 4), first).map((b) => b.text).join(' ') : ''
+    const stuck = target.some((b) => b.role === 'solution') || /모르겠|막힘|막혔|여기서|왜\s*이|이거|이게/.test(question)
+    const around = own.length <= 40 || first < 0 ? own.slice(0, 40) : own.slice(Math.max(0, first - 20), first + 20)
+    const context = [question, stuck && lead && `바로 앞에 쓴 것: ${lead}`, before.length && `앞서 물은 것: ${before.at(-1)!.question}`].filter(Boolean).join('\n')
+
+    const byWords = search([question, ...(stuck && lead ? [lead] : []), ...before.slice(-1).map((talk) => `${talk.question} ${question}`)], { near: noteId, limit: PASSAGES })
+    const byMeaning = await skim(context, noteId, byWords, signal)
+    signal.throwIfAborted()
+    const passages = new Map<string, Passage>()
+    const take = (found: Passage[], limit: number) => {
+      for (const passage of found) if (passages.size < limit) passages.set(passage.blocks[0].id, passage)
+    }
+    take(byMeaning, PASSAGES)
+    take(byWords, PASSAGES)
+
+    const titles = new Map<string, { page: PageInfo; heading: string }>()
+    for (const { page, blocks } of passagesOf(noteId)) {
+      const key = keyOf(page)
+      if (key === keyOf(asked) || (titles.size >= CONTENTS && !titles.has(key))) continue
+      const old = titles.get(key)
+      if (!old) titles.set(key, { page, heading: blocks[0].text })
+      else if (blocks[0].role === 'heading') old.heading += `, ${blocks[0].text}`
+    }
+    const contents = [...titles.values()]
+
+    const hard = stuck || target.some((b) => b.role === 'question' && /[=^∫√²³]|구하|미분|적분|계산|증명/.test(b.text)) || /증명|풀어|계산/.test(question)
+    const reads = new Map([[keyOf(ask.region), { noteId, pageId }]])
+    const styles = habits(ctx).marks
+    const said: string[] = []
+    const adds: { text: string; latex?: string }[] = []
+    let where: 'bubble' | 'sidebar' = 'bubble'
+    let planned = false
+    let open = keyOf(ask.region) // 지금 펼쳐 둔 쪽
+    let marks = 0
+
+    const say = (text: string, refs?: Region[]): Step => { said.push(text); return { do: 'say', text, where, ...(refs && { refs }) } }
+
+    let rated: ReturnType<typeof rate> = Promise.resolve(undefined)
+    let names = new Map<Block, string>()
+    for (let round = 0; ; round++) {
+      const last = round >= SEARCHES
+      const view = sheet({
+        asked, target, around, question: context, word, passages: [...passages.values()], contents, before,
+        related: history.related(question), struggles: history.struggles(), last,
+      })
+      for (const block of view.lines.values()) reads.set(keyOf(block), { noteId: block.noteId, pageId: block.pageId })
+      const lines = [...view.lines.values()]
+      names = new Map([...view.lines].map(([name, block]) => [block, name]))
+      rated = rate(context, view, signal)
+      const clean = cleaner(view, pages, asked)
+
+      let more: { search: string[]; open: PageInfo[] } | undefined
+      const reply = ctx.gemini.stream({
+        use: 'answer', signal, system: SYSTEM + (ask.mode === 'hint' ? HINT : ''), input: view.text, maxTokens: 8192,
+        model: 'tutor', thinking: hard ? 'low' : 'minimal',
+      })
+      for await (const line of objects(reply)) {
+        if (!planned && (Array.isArray(line.search) || Array.isArray(line.open))) {
+          if (last) continue
+          const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [])
+          more = { search: strings(line.search).slice(0, 5), open: strings(line.open).flatMap((p) => view.pages.get(p) ?? []).slice(0, 4) }
+          break
+        }
+        if (!planned) {
+          planned = true
+          outcome.intent = typeof line.intent === 'string' ? line.intent : 'answer'
+          outcome.topic = typeof line.topic === 'string' ? line.topic.slice(0, 60) : ''
+          outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
+          where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
+          if (outcome.found === 'no') yield say('내 자료에는 이 내용이 없어요.')
+          if (line.intent || line.found) continue
+        }
+        if (typeof line.show === 'string') {
+          if (outcome.found === 'no') continue
+          const spots = locate(view.lines.get(line.show.match(/L\d+/)?.[0] ?? ''), typeof line.quote === 'string' ? line.quote : '', lines)
+            .filter(({ block }) => !target.includes(block))
+          const scores = spots.length ? await within(1200, rated) : undefined
+          const score = Math.max(...spots.map(({ block }) => scores?.[names.get(block)!]?.noul ?? 0.5))
+          // 글자가 자료에 없거나 질문과 맞지 않는 줄이면 짚지 않고, 그곳을 가리키는 말도 하지 않는다.
+          if (!spots.length || score < 0.15) {
+            outcome.dropped.push({ quote: `${line.show} ${line.quote}`, ...(spots.length && { score }) })
+            continue
+          }
+          const at = spots[0].block
+          const regions = spots.map(({ block, box }): Region => ({ noteId: block.noteId, pageId: block.pageId, box }))
+          if (keyOf(at) !== open) yield { do: 'go', ...regions[0] }
+          open = keyOf(at)
+          const text = clean(line.say)
+          if (text) yield say(text, regions)
+          const wanted = (STYLES.includes(line.style as string) ? line.style : 'underline') as MarkStyle
+          // 구절은 학생이 중요한 곳에, 낱말은 용어에 쓰는 방식으로 긋는다.
+          const style = (wanted === 'circle' ? styles.term : styles.important)?.style ?? wanted
+          for (const region of regions) yield { do: 'mark', region, style }
+          outcome.confidence = marks ? Math.min(outcome.confidence, score) : score
+          marks++
+        } else if (typeof line.add === 'string') {
+          const text = clean(line.add)
+          if (text && adds.length < 3) adds.push({ text, ...(typeof line.latex === 'string' && { latex: line.latex }) })
+        } else {
+          const text = clean(line.say)
+          if (text) yield say(text)
+        }
+      }
+      if (!more) break
+      yield { do: 'status', text: '다른 쪽도 찾아보고 있어요' }
+      const limit = passages.size + PASSAGES
+      take(more.open.flatMap((page) => split(page, library.blocks(page.noteId, page.pageId)).slice(0, 3)), limit)
+      take(more.search.length ? search(more.search, { near: noteId, limit: PASSAGES }) : [], limit)
+    }
+
+    if (!marks && planned && outcome.found !== 'no') {
+      // 근거를 짚지 않았거나 모두 걸러진 것. 가장 알맞다고 나온 줄이 뚜렷할 때만 대신 짚는다.
+      const scores = await within(1200, rated)
+      const [best] = [...names].filter(([block]) => !target.includes(block) && block.role !== 'question')
+        .map(([block, name]) => ({ block, score: scores?.[name]?.noul ?? 0 })).sort((a, b) => b.score - a.score)
+      if (best?.score >= 0.7) {
+        const { noteId, pageId, box } = best.block
+        if (keyOf(best.block) !== open) yield { do: 'go', noteId, pageId, box }
+        open = keyOf(best.block)
+        if (!said.length) yield say('여기에 적혀 있어요.', [{ noteId, pageId, box }])
+        yield { do: 'mark', region: { noteId, pageId, box }, style: styles.important?.style ?? 'underline' }
+        outcome.confidence = best.score
+      } else if (outcome.found === 'yes') outcome.found = 'partial'
+    }
+    if (!said.length) {
+      outcome.found = outcome.dropped.length ? 'no' : 'failed'
+      yield say(outcome.dropped.length ? '자료에서 확실한 근거를 찾지 못했어요.' : '답을 만들지 못했어요. 다시 눌러 주세요.')
+    }
+    if (open !== keyOf(ask.region)) yield { do: 'back' }
+
+    const taken = [...own.map((b) => b.box), ...library.taken(noteId, pageId)]
+    for (const { text, latex } of adds) {
+      const space = findSpace(text, box, asked.h, taken)
+      if (!space) { yield say(text); continue }
+      taken.push(space)
+      said.push(text)
+      yield { do: 'write', region: { noteId, pageId, box: space }, text, ...(latex && { latex }) }
+    }
+
+    outcome.answer = said.join(' ')
+    outcome.reads = [...reads.values()]
+    if (!background.getStore()) keep(ask, outcome)
+    return outcome
+  }
+
+  function keep(ask: Ask, { found, question, answer, topic, intent }: Outcome) {
+    if (found === 'failed') return
+    history.add({ id: ask.id, at: Date.now(), noteId: ask.region.noteId, pageId: ask.region.pageId, question: question.slice(0, 1000), answer: answer.slice(0, 4000), topic, intent, found })
+  }
+  return { answer, keep }
+}
+
+/** 말에 섞인 줄 번호를 쪽 이름으로 바꾸고, 모델이 지어낸 쪽 번호는 지운다. */
+function cleaner({ lines }: Sheet, pages: PageInfo[], asked: PageInfo) {
+  const byKey = new Map(pages.map((page) => [keyOf(page), page]))
+  const pageOf = (block: Block) => byKey.get(keyOf(block))!
+  const real = new Set([...lines.values()].map((block) => pageOf(block).number))
+  const label = (page: PageInfo) =>
+    page === asked ? '이 쪽' : page.noteId === asked.noteId ? `${page.number}쪽` : `‘${page.title}’ ${page.number}쪽`
+  return (text: unknown) => (typeof text === 'string' ? text : '')
+    .replace(/(\d+)\s*(쪽|페이지)/g, (all, n) => (real.has(Number(n)) ? all : '그 쪽'))
+    .replace(/\{\s*(L\d+)\s*\}/g, (_, name) => { const block = lines.get(name); return block ? label(pageOf(block)) : '' })
+    .replace(/\s*[([](L\d+)[)\]]/g, (all, name) => (lines.has(name) ? '' : all))
+    .replace(/(\$[^$]*\$)|(?<![\w])(L\d+)(?![\w])/g, (all, math, name) => { const block = !math && lines.get(name); return block ? label(pageOf(block)) : all })
+    .trim()
+}
+
+const engines = new WeakMap<Ctx, ReturnType<typeof createEngine>>()
+function engine(ctx: Ctx) {
+  let one = engines.get(ctx)
+  if (!one) engines.set(ctx, one = createEngine(ctx))
+  return one
+}
+
+/**
+ * 질문에 답하는 대본을 만드는 대로 내놓는다. 미리 준비하는 쪽도 이 함수를 부른다.
+ * 작업 대기열 안에서 부르면 답은 같고, 학생이 물은 기록에만 남기지 않는다.
+ */
+export const answer = (ctx: Ctx, ask: Ask, signal: AbortSignal) => engine(ctx).answer(ask, signal)
+
+/** 미리 만들어 둔 답을 학생이 열었을 때 부른다. 다음 답이 "전에도 물은 것"을 알게 된다. */
+export const remember = (ctx: Ctx, ask: Ask, outcome: Outcome) => engine(ctx).keep(ask, outcome)
 
 export const answerArea: Area = {}

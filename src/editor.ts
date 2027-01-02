@@ -7,6 +7,7 @@ import {
   LINE_HEIGHT, PAGE_H, PAGE_W, bounds, caught, clipTo, drawItem, drawPage, fileUrl, hits, isStroke, onPicture, pageAt, pageTops,
   shifted, union, within, type Box, type Item, type Page, type Picture, type Point, type Shift, type Spot, type Stroke, type TextBox,
 } from './ink.ts'
+import { foreseeSettings } from './foresee/index.ts'
 import { openPdf, type Pdf } from './pdf.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
@@ -814,6 +815,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
         { label: 'PDF로 내보내기', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
         { label: '이름 바꾸기', run: () => { rename().catch(fail) } },
         { label: '내 글씨 알려 주기', run: teachHand },
+        { label: '미리 준비하기 설정', run: () => { foreseeSettings().catch((error) => fail(error, '설정을 불러오거나 바꾸지 못했어요. 다시 해 보세요.')) } },
       ])
     }
     if (d.do === 'pages') {

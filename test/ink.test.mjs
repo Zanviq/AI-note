@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { GAP, caught, edgesOf, hits, pageAt, pageTops, shifted } from '../src/ink.ts'
-import { HEAD, clampView, zoomAt } from '../src/view.ts'
+import { HEAD, clampView, nextZoom, zoomAt } from '../src/view.ts'
 
 const stroke = (points, width = 4) => ({ tool: 'pen', width, points: points.map(([x, y]) => [x, y, 0.5, 0]) })
 
@@ -40,6 +40,14 @@ test('확대해도 손가락 아래 지점은 그대로다', () => {
   assert.equal(after.s, 2)
   assert.equal((400 - after.x) / after.s, (400 - before.x) / before.s)
   assert.equal((200 - after.y) / after.s, (200 - before.y) / before.s)
+})
+
+test('배율 단추는 정해진 단계를 차례로 밟고 끝에서 멈춘다', () => {
+  assert.equal(nextZoom(1, 1), 1.25)
+  assert.equal(nextZoom(1.1, -1), 1)
+  assert.equal(nextZoom(1.0000001, -1), 0.75)
+  assert.equal(nextZoom(6, 1), 6)
+  assert.equal(nextZoom(0.25, -1), 0.25)
 })
 
 test('종이는 화면 밖으로 사라지지 않는다', () => {

@@ -4,6 +4,7 @@
 :root {
   --bg: #eeeff1; --surface: #fff; --ink: #17181b; --a: #1a1b1f; --b: #ffdf3d; --c: #c6cad2; --on: #ffe65c; --red: #c02c20;
   --muted: color-mix(in oklab, var(--ink) 66%, var(--bg));
+  --bar: color-mix(in oklab, var(--c) 70%, var(--bg));
   --line: color-mix(in srgb, var(--ink) 11%, #0000);
   --press: color-mix(in srgb, var(--ink) 7%, #0000);
   --fill: color-mix(in srgb, var(--ink) 6%, #0000);
@@ -183,8 +184,12 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .choices :checked + span { outline: 3px solid var(--a); outline-offset: 3px; }
 
 /* ---- 필기 화면 ---- */
-.editor { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--bg); overflow: hidden; }
-.bar { flex: none; display: flex; align-items: center; height: 52px; padding: 0 10px; }
+.editor { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+.bar { --side: 10px; flex: none; display: flex; align-items: center; box-sizing: content-box; height: 52px; padding: env(safe-area-inset-top) calc(var(--side) + env(safe-area-inset-right)) 0 calc(var(--side) + env(safe-area-inset-left)); background: var(--bar); border-bottom: 1px solid var(--line); }
+.foot { height: 46px; padding-top: 0; padding-bottom: env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--line); }
+.foot span { flex: 1; }
+.count, .zoom { min-width: 60px; height: 44px; padding: 0 6px; border-radius: 9px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.count:active, .zoom:active { background: var(--press); }
 .tabs { flex: 1; align-self: stretch; display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0 6px; overflow-x: auto; scrollbar-width: none; font-size: 14px; }
 .tabs > div { flex: 0 1 220px; min-width: 124px; display: flex; align-items: center; border-radius: 9px; color: var(--muted); }
 .tabs .now { background: var(--surface); color: var(--ink); font-weight: 650; }
@@ -205,8 +210,6 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .selection { position: absolute; display: flex; translate: -50%; padding: 5px; border-radius: 12px; background: var(--surface); box-shadow: var(--high); }
 .selection button { min-width: 62px; min-height: 44px; border-radius: 9px; font-weight: 600; }
 .selection button:active { background: var(--press); }
-.count { position: absolute; left: 14px; bottom: max(14px, env(safe-area-inset-bottom)); min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--surface); box-shadow: var(--high); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.count::after { content: ''; position: absolute; inset: -5px; }
 .panel { flex: none; width: 236px; margin: 8px 10px 10px 0; border-radius: 16px; background: var(--surface); overflow-y: auto; overscroll-behavior: contain; }
 .panel header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; padding: 8px 8px 6px 20px; background: var(--surface); }
 .panel h2 { flex: 1; font-size: 16px; font-weight: 700; }
@@ -223,7 +226,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 #error { position: fixed; z-index: 20; left: 50%; bottom: 24px; width: max-content; max-width: calc(100vw - 32px); padding: 14px 20px; translate: -50%; border-radius: 12px; background: #9c231a; color: #fff; font-weight: 550; box-shadow: var(--high); }
 
 @media (hover: hover) {
-  .icon:enabled:hover, a.icon:hover, .more:hover, .menu button:hover, .selection button:hover, .side > a:not([aria-current]):hover, .side-list a:hover, .x:hover, .add:hover, .pen:hover { background: var(--press); }
+  .icon:enabled:hover, a.icon:hover, .more:hover, .menu button:hover, .selection button:hover, .side > a:not([aria-current]):hover, .side-list a:hover, .x:hover, .add:hover, .pen:hover, .count:hover, .zoom:hover { background: var(--press); }
   .icon[aria-pressed=true]:hover, .pen[aria-pressed=true]:hover { background: var(--soft); }
   .make button:not(:first-child):hover { background: var(--press); }
   .make button:first-child:hover { background: color-mix(in oklab, var(--b), var(--a) 8%); }
@@ -254,7 +257,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   .make button { flex-direction: column; justify-content: center; gap: 6px; min-height: 96px; padding: 0 4px; border-radius: 14px; font-size: 13px; text-align: center; }
   .folders { gap: 8px; }
   .toolbar { left: 8px; right: 8px; translate: none; width: auto; max-width: none; }
-  .bar { padding: 0 2px; }
+  .bar { --side: 2px; }
   .tabs { margin: 0; }
   .panel { position: absolute; inset: 0 0 0 auto; box-shadow: var(--high); }
 }

@@ -6,10 +6,18 @@ export type Size = { w: number; h: number }
 
 /** 떠 있는 펜 툴바에 첫 쪽 윗부분이 가리지 않게 비우는 높이 */
 export const HEAD = 86
-const FOOT = 48
+const FOOT = 24
 const SIDE = 16
 
 export const fitScale = (size: Size) => Math.min((size.w - SIDE * 2) / PAGE_W, 1.2)
+
+/** 배율 단추가 차례로 멈추는 값. 1은 화면 폭에 맞춘 크기다. */
+const STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6]
+export const MIN_ZOOM = STEPS[0], MAX_ZOOM = STEPS.at(-1)!
+
+/** 지금 배율에서 한 단계 크거나(by = 1) 작은(by = -1) 배율. 화면에 보이는 %가 그대로인 단계는 건너뛴다. */
+export const nextZoom = (zoom: number, by: 1 | -1) =>
+  by > 0 ? STEPS.find((step) => step > zoom + 0.005) ?? MAX_ZOOM : STEPS.findLast((step) => step < zoom - 0.005) ?? MIN_ZOOM
 
 /** 종이가 화면 밖으로 사라지지 않게 잡는다. 화면보다 좁으면 가운데에 둔다. end는 pageTops의 마지막 값. */
 export function clampView(view: View, size: Size, end: number): View {
@@ -24,7 +32,7 @@ export function clampView(view: View, size: Size, end: number): View {
 /** 화면의 (cx, cy) 아래에 있던 지점을 그대로 둔 채 확대한다. */
 export function zoomAt(view: View, factor: number, cx: number, cy: number, size: Size): View {
   const fit = fitScale(size)
-  const s = Math.min(fit * 6, Math.max(fit * 0.5, view.s * factor))
+  const s = Math.min(fit * MAX_ZOOM, Math.max(fit * MIN_ZOOM, view.s * factor))
   const k = s / view.s
   return { s, x: cx - (cx - view.x) * k, y: cy - (cy - view.y) * k }
 }

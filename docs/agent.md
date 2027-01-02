@@ -19,7 +19,7 @@ GEMINI_API_KEY=…
 | 값 | 뜻 |
 |---|---|
 | `AI_BACKGROUND_USD_PER_DAY` | 뒤에서 미리 하는 일에 하루에 쓸 달러. 기본 1. 넘으면 다음 날까지 쉰다. 직접 물은 것은 막지 않는다 |
-| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-embedding-2` |
+| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_TUTOR`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`(답변), `gemini-embedding-2` |
 | `GEMINI_FAKE=1` | 밖으로 나가지 않고 가짜로 답한다. 진짜 노트에 가짜 내용이 남지 않게 `DATA_DIR`도 정해야 켜진다 |
 
 키가 없으면 필기앱은 그대로 동작하고, AI 작업은 대기열에서 기다린다. `GET /api/agent/status`에서 상태와 오늘 쓴 돈, 용도별 평균 시간을 본다.
@@ -59,6 +59,38 @@ export const recognizeArea: Area = {
 | `habits(ctx)` (`server/style`) | 그 학생이 강조하는 방식 |
 
 화면에서는 `src/agent.ts`의 `ask`, `agentStatus`, `agent`를 쓴다.
+
+## 답변(`server/answer`)
+
+```
+누른 글 ─ 낱말로 찾기(BM25, 메모리) ─▶ 뜻으로 훑기(결정 모델) ─▶ 답 쓰기(한 줄씩) ─ 근거 확인 ─▶ Step
+                                                              └ 모자라면 다른 말로 한 번 더 찾는다
+```
+
+- 모델은 좌표와 쪽 번호를 쓰지 않는다. 줄 번호와 그 줄의 글자를 그대로 옮겨 적고, 서버가 그 글자를 찾아 상자를 만든다(`ground.ts`). 글자가 자료에 없거나, 질문과 맞을 확률이 0.15보다 낮으면 짚지 않고 그곳을 가리키는 말도 버린다.
+- 줄마다의 확률은 답을 쓰는 동안 결정 모델이 함께 매기므로 기다리는 시간이 거의 늘지 않는다.
+- 자료에 없으면 첫 말로 밝히고 아무 곳도 짚지 않는다. 덧붙일 글은 블록과 획을 피한 빈자리에 `write`로 낸다.
+- `answer`의 return 값(`Outcome`)에 찾았는지, 본 쪽, 확신이 들어 있다. 미리 준비한 답을 학생이 열면 `remember`를 부른다.
+- 물은 것은 `answer_log`에 남아 여러 번 물은 개념과 비슷한 옛 질문을 다음 답에 알려 준다. 노트를 지우면 함께 지워진다.
+
+고칠 때는 평가 모음을 돌려 견준다. 자료 36쪽과 질문 58개는 직접 지은 것이고, 진짜 Gemini를 불러 요금이 든다(한 번에 0.4달러 안팎).
+
+```sh
+node --env-file=.env server/answer/eval/run.ts [찾을 글자] [--show] [--noise=<관계없는 글 폴더>]
+```
+
+## 설명 화면(`src/tutor/`)
+
+글을 더블 클릭하거나 펜으로 톡톡 하면 `openAsk(ask)`가 답을 받아 재생한다. `status.ready`가 아니면 톡톡을 가로채지 않는다.
+
+- **순서:** `say`를 시작하면 바로 다음 `go`, `mark`, `write`가 이어진다. 그곳에서 한 말과 표시를 볼 시간이 지난 뒤 다음 곳으로 간다. `mark`만 와도 보이지 않으면 그 자리로 간다. `back`이 없어도 끝나면 돌아온다.
+- **학생이 먼저다.** 둘러보는 중에 화면을 만지거나 쓰면 멈추고 "이어서 보기"를 보인다. 답을 기다리며 쓰고 있었으면 화면을 옮기기 전에 묻는다.
+- **다른 노트**는 지금 노트 위에 펼쳤다가 덮는다(`book.ts`). 편집기는 그대로라 실행 취소와 보던 자리가 남는다.
+- **상자는 화면이 다시 맞춘다.** 그 자리에 글이 없으면 표시를 건너뛴다. `write`는 빈 곳을 찾고, 없으면 답 안에 쓴다. 필기, PDF, 사진을 모두 작은 그림으로 보고 판단한다(`scan.ts`).
+- **톡톡과 필기:** 짧은 점만 0.32초 들고 있고 그동안에도 화면에는 보인다. 획은 늦추지 않는다(`taps.ts`).
+- **남기기**를 누른 것만 노트에 저장되고 `by: 'tutor'`가 붙는다. 인식과 글씨체 학습에서는 뺀다.
+
+다른 영역은 `onDesk`, `openAsk`, `onTutor`, `useHand`로 잇는다(`src/tutor/index.ts`). 수식은 KaTeX(MIT)로 그린다.
 
 ## 읽은 글(blocks)
 

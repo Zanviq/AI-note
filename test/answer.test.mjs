@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { corpus } from '../server/answer/eval/fixture.ts'
+import { CASES } from '../server/answer/eval/questions.ts'
+import { findSpace, locate } from '../server/answer/ground.ts'
+import { answer } from '../server/answer/index.ts'
+import { createLibrary } from '../server/answer/library.ts'
+import { createSearch } from '../server/answer/search.ts'
+import { saveBlocks } from '../server/blocks.ts'
+import { background } from '../server/gemini.ts'
+import { createApi } from '../server.ts'
+
+const { lines, fill } = corpus()
+
+/** replies: 모델이 차례로 낼 답. 줄은 객체로 적고, {L:경로}는 프롬프트에 나온 그 줄의 번호로 바뀐다. */
+function start(t, replies, { rate = () => 0.9 } = {}) {
+  const prompts = []
+  const api = createApi(mkdtempSync(join(tmpdir(), 'ai-note-')), { gemini: { fakes: {
+    answer: ({ input }) => {
+      prompts.push(input)
+      const reply = replies.shift()
+      const text = typeof reply === 'string' ? reply : reply.map((line) => JSON.stringify(line)).join('\n')
+      return text.replace(/<<(.+?)>>/g, (_, words) => input.split('\n').find((l) => /^L\d+/.test(l) && l.includes(words))?.match(/^L\d+/)[0] ?? 'L999')
+    },
+    'answer.skim': () => ({}),
+    'answer.rate': ({ input }) => {
+      const body = JSON.parse(input)
+      const text = Object.fromEntries(body.input.split('\n').flatMap((l) => { const m = l.match(/^(L\d+): (.*)/); return m ? [[m[1], m[2]]] : [] }))
+      return { answers: Object.fromEntries(Object.keys(body.questions).map((id) => [id, { noul: rate(text[id]) }])) }
+    },
+  } } })
+  t.after(() => api.close())
+  fill(api.agent.db)
+  let n = 0
+  return {
+    ctx: api.agent, prompts,
+    async ask(at, more = {}) {
+      const [noteId, number] = at.split('/')
+      const target = at.split('/')[2] ? [lines(at)[0]] : []
+      const script = answer(api.agent, {
+        id: `q${n++}`, region: { noteId, pageId: `p${number}`, box: target[0]?.box ?? { x: 80, y: 1000, w: 200, h: 30 } },
+        blockIds: target.map((b) => b.id), ...more,
+      }, AbortSignal.timeout(5000))
+      const steps = []
+      let step = await script.next()
+      for (; !step.done; step = await script.next()) if (step.value.do !== 'status') steps.push(step.value)
+      return { steps, outcome: step.value, kinds: steps.map((s) => s.do).join(' ') }
+    },
+  }
+}
+const plan = { intent: 'meaning', topic: '연쇄법칙', where: 'bubble', found: 'yes' }
+
+test('근거가 있는 쪽으로 가서 그 낱말만 짚고 돌아온다', async (t) => {
+  const app = start(t, [[plan, { say: '바깥과 안쪽을 차례로 미분해요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '{<<합성함수의 미분>>}에 적혀 있어요.' }]])
+  const { steps, outcome, kinds } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say go say mark back')
+  assert.equal(steps[2].text, '4쪽에 적혀 있어요.')
+  const line = lines('calc/4/합성함수')[0]
+  const { box } = steps[3].region
+  assert.ok(box.x > line.box.x && box.w < line.box.w && box.y === line.box.y)
+  assert.equal(outcome.found, 'yes')
+  assert.ok(outcome.reads.some((r) => r.noteId === 'calc' && r.pageId === 'p4'))
+})
+
+test('자료에 없는 글자나 없는 줄, 질문과 맞지 않는 줄은 짚지 않고 그 말도 하지 않는다', async (t) => {
+  const show = (show, quote) => ({ show, quote, style: 'underline', say: `거짓 ${quote}` })
+  const app = start(t, [[plan, { say: '답' }, show('<<합성함수의 미분>>', '자료에 없는 문장이다'), show('L999', '역시 없는 문장'), show('<<곱의 미분>>', "f'g + fg'")]], { rate: () => 0.01 })
+  const { steps, outcome, kinds } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say')
+  assert.equal(steps[0].text, '답')
+  assert.deepEqual([outcome.found, outcome.dropped.length, outcome.confidence], ['partial', 3, 0])
+})
+
+test('지어낸 쪽 번호와 줄 번호는 드러나지 않는다', async (t) => {
+  const app = start(t, [[plan, { say: '87쪽과 {L999} 그리고 <<합성함수의 미분>>에 있어요. $L1$은 그대로예요.' }]], { rate: () => 0 })
+  const { steps } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(steps[0].text, '그 쪽과  그리고 4쪽에 있어요. $L1$은 그대로예요.')
+})
+
+test('짚지 않고 답하면 뚜렷이 맞는 줄을 대신 짚는다', async (t) => {
+  const app = start(t, [[plan, { say: '곱해요.' }]], { rate: (text) => (text.includes('합성함수의 미분') ? 0.95 : 0.1) })
+  const { steps, kinds } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say go mark back')
+  assert.deepEqual(steps[2].region.box, lines('calc/4/합성함수')[0].box)
+})
+
+test('모자라면 다른 말로 다시 찾고, 한 번 더 찾은 뒤에는 답한다', async (t) => {
+  const app = start(t, [[{ search: ['훈민정음 창제'], open: [] }], [plan, { show: '<<훈민정음>>', quote: '1443 훈민정음 창제', style: 'circle', say: '여기예요.' }]])
+  const { kinds } = await app.ask('phys/4', { text: '우리 글자가 생긴 해' })
+  assert.equal(kinds, 'go say mark back')
+  assert.ok(!app.prompts[0].includes('1443 훈민정음'))
+  assert.ok(app.prompts[1].includes('1443 훈민정음'))
+})
+
+test('자료에 없으면 먼저 밝히고, 아무 곳도 짚지 않고, 빈자리에 덧붙인다', async (t) => {
+  const app = start(t, [[{ ...plan, found: 'no' }, { say: '거중기예요.' }, { show: '<<정조: 규장각>>', quote: '수원 화성 건설', style: 'underline', say: '여기' }, { add: '정약용: 거중기' }]])
+  const { steps, kinds, outcome } = await app.ask('hist/5/정약용이')
+  assert.equal(kinds, 'say say write')
+  assert.match(steps[0].text, /자료에는 이 내용이 없어요/)
+  const { box } = steps[2].region
+  for (const b of lines('hist/5/')) assert.ok(b.box.y + b.box.h <= box.y || b.box.y >= box.y + box.h || b.box.x >= box.x + box.w || b.box.x + b.box.w <= box.x)
+  assert.equal(outcome.found, 'no')
+})
+
+test('한 줄에 여럿을 쓰거나 LaTeX 역슬래시를 한 번만 써도 읽는다', async (t) => {
+  const app = start(t, ['```json\n' + JSON.stringify(plan) + String.raw`{"say":"$\frac{1}{2} \rightarrow \nu$ 예요 {중괄호}"}{"say":"끝\n줄"}` + '\n```'], { rate: () => 0 })
+  const { steps } = await app.ask('calc/7/(3x²-1)^5')
+  assert.deepEqual(steps.map((s) => s.text), [String.raw`$\frac{1}{2} \rightarrow \nu$ 예요 {중괄호}`, '끝\n줄'])
+})
+
+test('물은 것을 기억하고, 준비하는 중에는 남기지 않고, 노트를 지우면 함께 지운다', async (t) => {
+  const reply = () => [plan, { say: '안쪽 미분을 곱해요.' }]
+  const app = start(t, [reply(), reply(), reply(), reply()], { rate: () => 0 })
+  await background.run(true, () => app.ask('calc/7/(3x²-1)^5'))
+  const count = () => app.ctx.db.prepare('SELECT count(*) AS n FROM answer_log').get().n
+  assert.equal(count(), 0)
+  await app.ask('calc/7/(3x²-1)^5')
+  await app.ask('calc/7/(3x²-1)^5')
+  await app.ask('calc/7', { text: '(3x²-1)^5 미분' })
+  assert.match(app.prompts.at(-1), /\[여러 번 물은 개념\] 연쇄법칙\(2번\)/)
+  assert.match(app.prompts.at(-1), /\[전에 물은 것\]/)
+  app.ctx.db.prepare("DELETE FROM notes WHERE id = 'calc'").run()
+  assert.equal(count(), 0)
+})
+
+test('아직 읽지 못한 글이면 모델을 부르지 않고 알린다', async (t) => {
+  const app = start(t, [])
+  const { steps, outcome } = await app.ask('phys/4')
+  assert.match(steps[0].text, /아직 이 글을 읽지 못했어요/)
+  assert.equal(outcome.found, 'failed')
+})
+
+test('찾기만으로도 말이 같은 질문은 앞에서 찾고, 바뀐 쪽을 바로 안다', (t) => {
+  const app = start(t, [])
+  const { search } = createSearch(createLibrary(app.ctx.db))
+  const has = (hits, id) => hits.some((hit) => hit.blocks.some((b) => b.id === id))
+  const missed = CASES.filter((c) => ['direct', 'noisy'].includes(c.kind) && c.text)
+    .filter((c) => !has(search([c.text], { near: c.at.split('/')[0], limit: 3 }), lines(c.gold[0].split('||')[0])[0].id))
+  assert.deepEqual(missed.map((c) => c.text), [])
+
+  const extra = { ...lines('phys/1/제1법칙')[0], id: 'new', text: '도플러 효과는 파원이 움직일 때 생긴다' }
+  saveBlocks(app.ctx.db, 'phys', 'p1', 'text', [extra])
+  assert.ok(has(search(['도플러 효과']), 'new'))
+  app.ctx.db.prepare("UPDATE notes SET trashedAt = 1 WHERE id = 'phys'").run()
+  assert.ok(!has(search(['도플러 효과']), 'new'))
+})
+
+test('옮겨 적은 글자의 자리를 찾는다', () => {
+  const page = lines('calc/2/')
+  const line = lines('calc/2/사잇값')[0]
+  assert.deepEqual(locate(line, line.text, page), [{ block: line, box: line.box }])
+  assert.equal(locate(page[0], '그 사이 값을 반드시 지난다', page)[0].block, line) // 줄 번호만 틀린 것
+  assert.deepEqual(locate(line, '도함수의 부호', page), [])
+  assert.deepEqual(locate(line, ' ', page), [])
+  const bare = { ...line, words: undefined }
+  const [{ box }] = locate(bare, '닫힌구간 [a,b]에서', page)
+  assert.ok(box.x > line.box.x && box.x + box.w < line.box.x + line.box.w)
+})
+
+test('빈자리가 없으면 쓰지 않는다', () => {
+  const near = { x: 100, y: 300, w: 300, h: 40 }
+  const box = findSpace('짧은 글', near, 1414, [])
+  assert.ok(box.y >= 340 && box.y < 420)
+  assert.equal(findSpace('짧은 글', near, 1414, [{ x: 0, y: 0, w: 1000, h: 1414 }]), undefined)
+})

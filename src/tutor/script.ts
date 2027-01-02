@@ -1,0 +1,38 @@
+import type { MarkStyle, Region, Step } from '../../shared/agent.ts'
+import { PAGE_W, type Box } from '../ink.ts'
+
+const STYLES: MarkStyle[] = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 8000
+const isId = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100
+
+/** 쪽 밖으로 나간 상자는 쪽 안으로 자르고, 쓸 수 없는 상자는 버린다. */
+function boxOf(v: any): Box | undefined {
+  if (!v || ![v.x, v.y, v.w, v.h].every(Number.isFinite)) return
+  const x = Math.max(0, v.x), y = Math.max(0, v.y)
+  const w = Math.min(PAGE_W, v.x + v.w) - x, h = v.y + v.h - y
+  return w > 0 && h > 0 ? { x, y, w, h } : undefined
+}
+function regionOf(v: any): Region | undefined {
+  const box = boxOf(v?.box)
+  return box && isId(v.noteId) && isId(v.pageId) ? { noteId: v.noteId, pageId: v.pageId, box } : undefined
+}
+
+/** 모델이 만든 것이므로 그대로 믿지 않는다. 틀린 줄은 그 줄만 버린다. */
+export function readStep(v: any): Step | undefined {
+  const region = regionOf(v?.region)
+  switch (v?.do) {
+    case 'say': return isText(v.text) ? {
+      do: 'say', text: v.text, where: v.where === 'sidebar' ? 'sidebar' : 'bubble',
+      ...(Array.isArray(v.refs) ? { refs: v.refs.slice(0, 20).map(regionOf).filter((r: Region | undefined) => r !== undefined) } : {}),
+    } : undefined
+    case 'status': return isText(v.text) ? { do: 'status', text: v.text } : undefined
+    case 'go': return isId(v.noteId) && isId(v.pageId) ? { do: 'go', noteId: v.noteId, pageId: v.pageId, box: boxOf(v.box) } : undefined
+    case 'mark': return region && { do: 'mark', region, style: STYLES.includes(v.style) ? v.style : 'underline' }
+    case 'write': return region && isText(v.text) ? { do: 'write', region, text: v.text, ...(isText(v.latex) ? { latex: v.latex } : {}) } : undefined
+    case 'wait': return Number.isFinite(v.ms) ? { do: 'wait', ms: Math.max(0, Math.min(4000, v.ms)) } : undefined
+    case 'back': return { do: 'back' }
+  }
+}
+
+/** 읽는 데 걸리는 시간(ms). 조용히 훑는 속도라 답답하지 않게 짧게 잡았다. */
+export const readingTime = (text: string) => Math.min(6500, 500 + text.replace(/\s/g, '').length * 60)

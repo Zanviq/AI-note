@@ -6,7 +6,8 @@ export type Paper = 'line' | 'grid' | 'dot' | 'blank'
 /** pdf는 가져온 PDF의 쪽 번호(1부터) */
 export type Page = { id: string; h: number; pdf?: number }
 
-type Base = { id: string; page: string; at: number }
+/** by: 학생이 아니라 학습 비서가 그리고 학생이 남기기로 한 것 */
+type Base = { id: string; page: string; at: number; by?: 'tutor' }
 /** 펜 종류. 없으면 pen은 볼펜, marker는 둥근 형광펜이다. */
 export type Kind = 'fountain' | 'brush' | 'felt' | 'pencil' | 'dash' | 'chisel'
 export type Stroke = Base & { tool: 'pen' | 'marker'; kind?: Kind; color: string; width: number; opacity?: number; points: Point[] }

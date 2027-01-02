@@ -1,6 +1,6 @@
 import type { Ask, Block, Region, Step } from '../../shared/agent.ts'
 import { bounds, type Box, type Item } from '../../src/ink.ts'
-import { answer } from '../answer/index.ts'
+import { answer, remember, type Outcome } from '../answer/index.ts'
 import type { Area, Ctx } from '../area.ts'
 import { readBlocks } from '../blocks.ts'
 import { AiError } from '../gemini.ts'
@@ -8,8 +8,6 @@ import { check, isId } from '../http.ts'
 import { judge } from './judge.ts'
 import { defines, predict, type Guess, type Why } from './predict.ts'
 
-/** 답변 엔진이 대본을 마치며 돌려주는 것 */
-type Outcome = { found: 'yes' | 'partial' | 'no' | 'failed'; reads: { noteId: string; pageId: string }[]; confidence: number }
 /** off: 준비하지 않는다, quiet: 준비만 한다, dots: 준비되면 여백에 점을 찍는다. daily는 하루에 준비할 답의 수 */
 export type Settings = { mode: 'off' | 'quiet' | 'dots'; daily: number }
 /** 쪽 여백의 작은 점 하나 */
@@ -47,7 +45,7 @@ type Row = {
   ask: string; steps: string; outcome: string; basis: string; visits: number; at: number; usedAt: number | null
 }
 /** 지금 만들고 있는 답. 학생이 그사이 누르면 이어받는다 */
-export type Run = { guess: Guess; text: string; steps: Step[]; done: boolean; failed: boolean; used: boolean; wake: Set<() => void> }
+export type Run = { guess: Guess; text: string; steps: Step[]; outcome?: Outcome; done: boolean; failed: boolean; used: boolean; wake: Set<() => void> }
 type State = {
   seen?: { noteId: string; pageId: string; since: number; at: number; rested: boolean }
   wroteAt: number
@@ -142,8 +140,8 @@ function matches(mine: { ask: Ask; why: Why; role: Block['role'] }, ask: Ask) {
   if (ask.followUpOf || ask.text || (ask.mode ?? 'answer') !== 'answer' || !samePage(mine.ask.region, ask.region)) return false
   const { box } = mine.ask.region
   if (mine.why === 'term') return !!ask.at && overlap(box, { x: ask.at.x - 4, y: ask.at.y - 4, w: 8, h: 8 }) > 0
-  // 답변 엔진은 질문과 풀이가 아닌 줄에서는 눌린 낱말을 묻는 것으로 본다. 줄 전체를 설명한 답으로 대신하지 않는다.
-  if (ask.at && mine.role !== 'question' && mine.role !== 'solution' && (mine.why === 'hard' || mine.why === 'marked')) return false
+  // 답변 엔진은 질문과 풀이, 낱말 하나짜리 줄이 아니면 눌린 낱말을 묻는 것으로 본다. 줄 전체를 설명한 답으로 대신하지 않는다.
+  if (ask.at && !['question', 'solution', 'term'].includes(mine.role) && (mine.why === 'hard' || mine.why === 'marked')) return false
   return ask.blockIds.includes(mine.ask.blockIds[0]) || alike(box, ask.region.box)
 }
 const rowMatches = (row: Row, ask: Ask) => matches({ ask: JSON.parse(row.ask), why: row.why, role: row.role }, ask)
@@ -238,19 +236,18 @@ async function prepare(guess: Guess, ctx: Ctx, signal: AbortSignal) {
   runs.add(run)
   log(ctx, 'run', guess.why)
   try {
-    const script = answer(ctx, guess.ask, signal) as AsyncGenerator<Step, Outcome | void>
-    let outcome: Outcome | undefined
+    const script = answer(ctx, guess.ask, signal)
+    let outcome: Outcome
     for (;;) {
       const { value, done } = await script.next()
       if (done) {
-        outcome = value ?? undefined
+        outcome = run.outcome = value
         break
       }
-      run.steps.push(value as Step)
+      run.steps.push(value)
       for (const wake of run.wake) wake()
     }
     const steps = run.steps.filter((step) => step.do !== 'status')
-    outcome ??= { found: 'yes', reads: [], confidence: SURE }
     run.failed = false
     if (!steps.length || outcome.found === 'failed') return
     if (!pagesOf(ctx, noteId).includes(pageId)) return
@@ -282,7 +279,10 @@ export async function* follow(ctx: Ctx, run: Run, ask: Ask): AsyncGenerator<Step
       run.wake.add(wake)
     })
   }
-  if (!run.failed) return
+  if (!run.failed) {
+    if (run.outcome) remember(ctx, ask, run.outcome)
+    return
+  }
   if (run.steps.some((step) => step.do !== 'status')) throw new AiError('bad', '이어받던 답이 끊겼다')
   yield* answer(ctx, ask, new AbortController().signal)
 }
@@ -303,6 +303,7 @@ function find(ctx: Ctx, ask: Ask): Step[] | AsyncIterable<Step> | undefined {
     // 처음 열 때만 맞힌 것으로 센다. 다시 연 것까지 세면 적중률이 부푼다.
     if (row.usedAt === null) log(ctx, 'hit', row.why)
     ctx.db.prepare('UPDATE foresee_answers SET usedAt = ? WHERE id = ?').run(Date.now(), row.id)
+    remember(ctx, ask, JSON.parse(row.outcome) as Outcome)
     return JSON.parse(row.steps) as Step[]
   }
   if (row) drop(ctx, row.id)

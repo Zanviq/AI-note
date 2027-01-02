@@ -67,7 +67,7 @@ function stored(app, b, { steps = [{ do: 'say', text: '답', where: 'bubble' }],
   const { n, size } = app.ctx.db.prepare('SELECT count(*) AS n, total(length(text)) AS size FROM blocks').get()
   app.ctx.db.prepare(`INSERT INTO foresee_answers (id, noteId, pageId, why, role, score, tell, about, box, ask, steps, outcome, basis, at)
     VALUES (?, 'n1', ?, ?, ?, 0.9, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`r${serial++}`, b.pageId, why, b.role, tell, b.text, JSON.stringify(box ?? b.box), JSON.stringify(ask),
-    JSON.stringify(steps), JSON.stringify({ found, confidence, reads }),
+    JSON.stringify(steps), JSON.stringify({ found, confidence, reads, intent: '', topic: '', question: b.text, answer: '', dropped: [] }),
     JSON.stringify({ question: [mark(b)], cited: cited.map(mark), pages: [], corpus: `${n}/${size}`, at: Date.now(), writes: steps.filter((s) => s.do === 'write').map((s) => s.region) }), Date.now())
 }
 

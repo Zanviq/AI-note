@@ -58,8 +58,8 @@ export function predict(blocks: Block[], hints: Hints = {}, chance?: Map<string,
       const g = named.get(b.id) ?? { why: 'hard' as const, score: 0, block: b, ask: askOf(b) }
       return pass(g, 0.8 * (chance.get(b.id) ?? 0) * (hints.weights?.[g.why] ?? 1) + 0.2 * g.score, MODEL)
     }),
-    // 낱말은 줄 단위로 묻는 모델이 답하지 못하므로 규칙을 그대로 쓴다.
-    ...rules.filter((g) => g.why === 'term').flatMap((g) => pass(g, g.score, RULES)),
+    // 줄 속의 낱말은 줄 단위로 묻는 모델이 답하지 못하므로 규칙을 그대로 쓴다.
+    ...rules.filter((g) => g.why === 'term' && g.block.role !== 'term').flatMap((g) => pass(g, g.score, RULES)),
   ].sort((a, b) => b.score - a.score)
 }
 

@@ -3,7 +3,7 @@ import { frame } from '../../src/hand/hangul.ts'
 import { BLANK_HAND, type Dot, type Hand, type Ink, type Look, type MarkHabit } from '../../src/hand/types.ts'
 import type { Stroke } from '../../src/ink.ts'
 import { align, type Pen } from './align.ts'
-import { findMarks } from './marks.ts'
+import { findMarks, sweeping, type Mark } from './marks.ts'
 
 type Sample = { ink: Ink; cost: number }
 type Found = { style: MarkStyle; role: Block['role']; short: boolean; look: Look; gap: number; size: number; wave?: [number, number]; ink?: Ink }
@@ -80,10 +80,24 @@ export function learnLine(lesson: Lesson, text: string, strokes: Stroke[], taugh
   })
 }
 
+/** 블록마다 학생이 어떻게 강조했는지. 그 쪽에서 가장 많이 쓴 색이 아닌 색으로 쓴 손글씨는 'color'다. */
+export function emphasisOf(blocks: Block[], strokes: Stroke[], marks: Mark[]) {
+  const found = new Map<string, Set<NonNullable<Block['emphasis']>[number]>>(blocks.map((b) => [b.id, new Set()]))
+  for (const { blockId, style } of marks) if (style !== 'arrow') found.get(blockId)?.add(style)
+  const colors = new Map(strokes.filter((s) => s.tool === 'pen').map((s) => [s.id, s.color]))
+  const count = (ids: string[]) => most(ids.flatMap((id) => colors.get(id) ?? []))
+  const usual = count(blocks.flatMap((b) => b.strokeIds ?? []))[0]?.[1]
+  for (const b of blocks) {
+    const own = count(b.strokeIds ?? [])[0]?.[1]
+    if (own && own !== usual && b.role !== 'figure') found.get(b.id)!.add('color')
+  }
+  return found
+}
+
 export const blankLesson = (): Lesson => ({ chars: {}, parts: {}, places: {}, lines: [], marks: [], memos: [] })
 
 /** 한 쪽에서 글씨와 표시 습관을 배운다. 오래 걸리므로 줄마다 서버가 다른 일을 할 틈을 준다. */
-export async function learnPage(blocks: Block[], strokes: Stroke[], signal?: AbortSignal): Promise<Lesson> {
+export async function learnPage(blocks: Block[], strokes: Stroke[], signal?: AbortSignal, marks: Mark[] = []): Promise<Lesson> {
   const lesson = blankLesson()
   const mine = strokes.filter((s) => s.points?.length && (s as { by?: string }).by !== 'tutor').sort((a, b) => a.at - b.at)
   const byId = new Map(mine.map((s) => [s.id, s]))
@@ -91,12 +105,13 @@ export async function learnPage(blocks: Block[], strokes: Stroke[], signal?: Abo
   for (const block of ink) {
     signal?.throwIfAborted()
     if (block.role === 'formula' || block.latex || block.confidence < 0.7) continue
-    const own = (block.strokeIds ?? []).flatMap((id) => byId.get(id) ?? [])
+    const own = (block.strokeIds ?? []).flatMap((id) => byId.get(id) ?? []).filter((s) => !sweeping(s, block.box.h))
     if (own.length) learnLine(lesson, block.text, own)
     await pause()
   }
   const byBlock = new Map(blocks.map((b) => [b.id, b]))
-  for (const mark of findMarks(mine, blocks)) {
+  marks.push(...findMarks(mine, blocks))
+  for (const mark of marks) {
     const block = byBlock.get(mark.blockId)!, own = mark.strokeIds.map((id) => byId.get(id)!)
     const { target } = mark, h = Math.min(target.h, block.words?.length ? median(block.words.map((w) => w.box.h))! : target.h) || 1
     const box = frame(own.map((s) => s.points))
@@ -154,7 +169,7 @@ export function gather(lessons: Lesson[]): { hand: Hand; habits: Habits } {
       const value = median(lines.flatMap((l) => l[name] || []))
       return value === undefined ? hand[name] : round(Math.max(low, Math.min(high, value)), 100)
     }
-    hand.gap = middle('gap', 4, 30)
+    hand.gap = middle('gap', 7, 30)
     hand.space = Math.max(hand.gap + 18, middle('space', 24, 90))
     hand.slant = middle('slant', -0.35, 0.35)
     hand.pressure = middle('pressure', 0.25, 0.8)

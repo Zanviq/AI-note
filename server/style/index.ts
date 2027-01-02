@@ -5,7 +5,8 @@ import type { Stroke } from '../../src/ink.ts'
 import type { Area, Ctx } from '../area.ts'
 import { readBlocks } from '../blocks.ts'
 import { check } from '../http.ts'
-import { blankLesson, gather, learnLine, learnPage, type Lesson } from './learn.ts'
+import type { Mark } from './marks.ts'
+import { blankLesson, emphasisOf, gather, learnLine, learnPage, type Lesson } from './learn.ts'
 
 /** 최근에 읽은 쪽부터 이만큼만 본다. 글씨는 바뀌므로 오래된 것은 덜 중요하다. */
 const PAGES = 300
@@ -47,7 +48,15 @@ export const styleArea: Area = {
         const blocks = readBlocks(ctx.db, { noteId, pageId })
         const strokes = ctx.db.prepare(`SELECT data FROM strokes WHERE noteId = ? AND page = ? AND data ->> '$.tool' IN ('pen', 'marker')`)
           .all(noteId, pageId).map((row) => JSON.parse(row.data as string)).filter(isStroke)
-        const lesson = await learnPage(blocks, strokes, signal)
+        const marks: Mark[] = []
+        const lesson = await learnPage(blocks, strokes, signal, marks)
+        // 답을 만들 때 학생이 중요하게 본 곳을 알 수 있게 읽은 글에도 적는다. 표시를 지웠으면 함께 지운다.
+        const put = ctx.db.prepare(`UPDATE blocks SET data = CASE WHEN $list IS NULL THEN json_remove(data, '$.emphasis') ELSE json_set(data, '$.emphasis', json($list)) END WHERE id = $id`)
+        const found = emphasisOf(blocks, strokes, marks)
+        for (const block of blocks) {
+          const list = JSON.stringify([...found.get(block.id)!].sort())
+          if (list !== JSON.stringify(block.emphasis ?? [])) put.run({ $list: list === '[]' ? null : list, $id: block.id })
+        }
         // 배우는 사이에 노트가 지워졌으면 넣지 않는다.
         ctx.db.prepare(`INSERT INTO style_pages (noteId, pageId, at, data) SELECT id, ?, ?, ? FROM notes WHERE id = ?
           ON CONFLICT (noteId, pageId) DO UPDATE SET at = excluded.at, data = excluded.data`).run(pageId, Date.now(), JSON.stringify(lesson), noteId)

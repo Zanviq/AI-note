@@ -198,7 +198,10 @@ function splitParts(char: string, ink: Ink): Letter['parts'] {
     const a = from[i][b], part = parts[i - 1], own = ink.slice(a, b)
     // 자리까지 맞춘 모양 거리로 다시 잰다. 자리는 학생마다 다르므로 벌하지 않는다.
     const mine = cloud(own)
-    const cost = apart(mine, wants[i - 1].cloud, onto(mine.box, wants[i - 1].cloud.box))
+    // 획이 더 많거나 길면 옆 자모가 섞였거나 이어 쓴 것이다. 구름의 점은 일정한 간격이라 점의 수가 길이다.
+    const want = wants[i - 1], ratio = (c: Cloud) => c.xy.length / 4 / ((c.box.w + c.box.h) / STEP + 1)
+    const extra = Math.max(0, b - a - want.count) * 4 + Math.max(0, ratio(mine) / ratio(want.cloud) - 1.3) * 16
+    const cost = apart(mine, want.cloud, onto(mine.box, want.cloud.box)) + extra
     out.unshift({ key: partKey(part), place: part.place, ink: own, box: frame(own), base: part.box, cost, clear: !mistaken(mine, part, cost) })
     b = a
   }

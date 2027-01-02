@@ -55,6 +55,12 @@ function starry({ spots, box, length }: Shape) {
   return sharp >= 4 && Math.abs(sum) > 7 && Math.abs(sum) < 16
 }
 
+/** 글자에 겹친 밑줄은 글자로 읽히기도 한다. 글자 몇 개를 지나는 획은 글자가 아니다. */
+export function sweeping(stroke: Stroke, unit: number) {
+  const box = frame([stroke.points])
+  return box.w > unit * 2.6 || stroke.tool === 'marker'
+}
+
 /** 글자 획을 뺀 나머지 획이 어떤 표시이고 어느 글을 가리키는지 찾는다. 글을 가리키지 않는 그림은 넘어간다. */
 export function findMarks(strokes: Stroke[], blocks: Block[]): Mark[] {
   const letters = new Set(blocks.flatMap((b) => b.strokeIds ?? []))
@@ -62,7 +68,7 @@ export function findMarks(strokes: Stroke[], blocks: Block[]): Mark[] {
   if (!texts.length) return []
   const tall = (b: Block) => (b.words?.length ? median(b.words.map((w) => w.box.h)) : b.box.h)
   const unit = median(texts.map(tall)) || 30
-  const shapes = strokes.filter((s) => !letters.has(s.id) && s.points.length && (s as { by?: string }).by !== 'tutor').map((stroke): Shape => {
+  const shapes = strokes.filter((s) => (!letters.has(s.id) || sweeping(s, unit)) && s.points.length && (s as { by?: string }).by !== 'tutor').map((stroke): Shape => {
     const spots = thin(stroke, unit * 0.16)
     return { stroke, box: frame([stroke.points]), spots, length: spots.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - spots[i][0], p[1] - spots[i][1]), 0) }
   })

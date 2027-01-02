@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { saveBlocks } from '../server/blocks.ts'
 import { align } from '../server/style/align.ts'
-import { gather, learnPage } from '../server/style/learn.ts'
+import { emphasisOf, gather, learnPage } from '../server/style/learn.ts'
 import { findMarks } from '../server/style/marks.ts'
 import { random } from '../src/hand/compose.ts'
 import { frame, partsOf, plainInk } from '../src/hand/hangul.ts'
@@ -112,6 +112,9 @@ test('표시를 찾고 학생의 모양으로 다시 그린다', async () => {
   ]
   const marks = findMarks(strokes, [block])
   assert.deepEqual(marks.map((m) => [m.style, m.words]).sort(), [['arrow', undefined], ['circle', [1, 2]], ['highlight', [2, 3]], ['star', undefined], ['underline', undefined]])
+  // 글자로 읽힌 긴 밑줄도 표시로 본다.
+  assert.ok(findMarks(strokes, [block, { ...block, id: 'i', source: 'ink', words: undefined, strokeIds: ['m0'], box: { x: 200, y: 600, w: 100, h: 36 } }]).some((m) => m.style === 'underline'))
+  assert.deepEqual([...emphasisOf([block], strokes, marks).get('p')].sort(), ['circle', 'highlight', 'star', 'underline'])
   const { hand, habits } = gather([await learnPage([block], strokes)])
   assert.equal(habits.marks.link.style, 'arrow')
   assert.ok(habits.marks.important)

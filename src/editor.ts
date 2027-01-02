@@ -1,5 +1,6 @@
 import { newId, noteItems, patchNote, saveItems, upload, type Note } from './api.ts'
 import { exportNote } from './export.ts'
+import { joinTutor } from './hand/join.ts'
 import { teachHand } from './hand/teach.ts'
 import { icon } from './icons.ts'
 import {
@@ -847,6 +848,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   onPicture.add(redraw)
   document.fonts.ready.then(() => { if (!closed) redraw() })
 
+  joinTutor()
   const tutor = attachTutor<Stroke>({
     note, el: paper,
     size: () => size,

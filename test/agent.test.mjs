@@ -240,6 +240,16 @@ test('끝나지 않은 답과 틀린 키를 알아본다', async (t) => {
   assert.equal(app.gemini.state(), 'key')
 })
 
+test('한 모델만 막힌 것은 키 오류로 보지 않는다', async (t) => {
+  const refuse = (message) => async () => new Response(JSON.stringify({ error: { code: 403, status: 'PERMISSION_DENIED', message } }), { status: 403 })
+  const { gemini } = start(t, { gemini: { key: 'k', fetch: refuse('The caller does not have permission to access the model gemini-x.') } })
+  await assert.rejects(gemini.text({ use: 'x', input: '1' }), { code: 'bad' })
+  assert.equal(gemini.state(), 'ready')
+  const { gemini: leaked } = start(t, { gemini: { key: 'k', fetch: refuse('Your API key was reported as leaked. Please use another API key.') } })
+  await assert.rejects(leaked.text({ use: 'x', input: '1' }), { code: 'key' })
+  assert.equal(leaked.state(), 'key')
+})
+
 test('가짜 응답은 schema에 맞고, 벡터는 비슷한 글끼리 가깝다', async (t) => {
   const { gemini } = start(t, { gemini: { fakes: {} } })
   const schema = { type: 'object', properties: { kind: { enum: ['a', 'b'] }, list: { type: 'array', minItems: 1, items: { type: 'number' } } } }

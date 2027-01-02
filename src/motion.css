@@ -1,11 +1,16 @@
 /* 움직임은 여기에 모은다. 기준은 DESIGN.md의 "움직임". 창 둘레의 빛만 style.css에 모양과 함께 둔다. */
 :root { --move: cubic-bezier(.45, .05, .2, 1); }
 .tutor-pen.gone { opacity: 0; visibility: hidden; }
-.ghost { pointer-events: none; }
+.ghost, .away { pointer-events: none; }
+dialog.away { position: fixed; z-index: 10; inset: 0; margin: auto; height: fit-content; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .popup { animation: open .16s var(--ease); }
-  dialog[open] { animation: open .2s var(--ease); }
+  .popup:not(.away) { animation: open .16s var(--ease); }
+  dialog[open]:not(.away) { animation: open .2s var(--ease); }
+  dialog::backdrop { animation: dim .2s; }
+  @keyframes dim { from { opacity: 0; } }
+  .selection { animation: open .16s var(--ease); }
+  #error { animation: rise .28s var(--ease); }
 
   /* 비서의 펜: 손에 들려 나타나고 사라진다 */
   .tutor-pen { transition: rotate .2s var(--move), filter .2s, opacity .22s; }
@@ -18,7 +23,7 @@
   .think .orb { animation: orb 1.8s ease-in-out infinite; }
 
   /* 판: 들어온 쪽으로 나간다. 나가는 움직임은 motion.ts의 leave */
-  .panel.tutor:not(.still, .ghost) { animation: aside .42s var(--move); }
+  .panel:not(.still, .ghost) { animation: aside .42s var(--move); }
   @keyframes aside { from { transform: translateX(calc(100% + 12px)); } }
   .tour:not(.ghost) { animation: rise .32s var(--ease); }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }

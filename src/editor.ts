@@ -8,7 +8,7 @@ import {
   shifted, union, within, type Box, type Item, type Page, type Picture, type Point, type Shift, type Spot, type Stroke, type TextBox,
 } from './ink.ts'
 import { foreseeSettings } from './foresee/index.ts'
-import { MOVE, between, calm, glide as glideOf } from './motion.ts'
+import { MOVE, between, calm, glide as glideOf, leave } from './motion.ts'
 import { openPdf, type Pdf } from './pdf.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
@@ -153,23 +153,24 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   const toPage = (ctx: CanvasRenderingContext2D, page: number) =>
     ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, (view.y + tops[page] * view.s) * dpr)
 
-  /** 화면 가운데에 있는 쪽 */
+  /** 화면 가운데에 있는 쪽. 옮겨 가는 중이면 도착할 쪽 */
   const here = () => {
-    const y = (size.h / 2 - view.y) / view.s
+    const at = landing ?? view, y = (size.h / 2 - at.y) / at.s
     return Math.max(0, tops.findLastIndex((top, i) => i < note.pages.length && top <= y))
-  }
-
-  function redraw() {
-    frame ||= requestAnimationFrame(paint)
   }
 
   /** 옮겨 가는 중이면 도착할 화면 */
   let landing: View | null = null
+  function redraw() {
+    frame ||= requestAnimationFrame(paint)
+  }
+
   /** 폭이 바뀐 종이를 옮기는 동안만 잠깐 가장자리에 맞추지 않는다. */
   let loose = false
   /** 지금 화면에서 next까지 이어서 옮긴다. */
   function glideTo(next: View, ms: number, free = false) {
-    settle()
+    cancelAnimationFrame(fling) // 옮기던 중이면 거기서 이어 간다. 단추를 거듭 눌러도 튀지 않는다
+    landing = null
     const from = view
     if (calm()) return void ((view = next), redraw())
     landing = next
@@ -191,8 +192,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   /** 옮기던 것이나 미끄러지던 것을 멈춘다. 옮기던 중이면 도착할 곳에 바로 둔다. */
   function settle() {
     cancelAnimationFrame(fling)
-    if (landing) view = landing
+    if (!landing) return
+    view = landing
     landing = null
+    redraw()
   }
 
   function paint() {
@@ -694,9 +697,8 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   /** 화면 가운데를 그대로 둔 채 배율을 바꾼다. 1은 화면 폭에 맞춘 크기다. */
   function zoomTo(zoom: number) {
     if (action) return
-    settle()
-    view = clampView(zoomAt(view, (zoom * fitScale(size)) / view.s, size.w / 2, size.h / 2, size), size, tops.at(-1)!)
-    redraw()
+    const at = landing ?? view
+    glideTo(clampView(zoomAt(at, (zoom * fitScale(size)) / at.s, size.w / 2, size.h / 2, size), size, tops.at(-1)!), 260)
   }
 
   function zoomMenu(anchor: Element) {
@@ -704,8 +706,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     menu(anchor, [
       { label: '한 쪽 전체 보기', run: () => {
         const page = here()
-        zoomTo(Math.min(1, (size.h - HEAD - 16) / note.pages[page].h / fitScale(size)))
-        goTo(page)
+        goTo(page, Math.min(1, (size.h - HEAD - 16) / note.pages[page].h / fitScale(size)))
       } },
       { label: '화면 폭에 맞추기 (100%)', checked: now === '100%', run: () => zoomTo(1) },
       ...[1.5, 2, 3].map((zoom) => ({ label: `${zoom * 100}%`, checked: now === `${zoom * 100}%`, run: () => zoomTo(zoom) })),
@@ -715,8 +716,9 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   function turnPage(by: 1 | -1) {
     if (action) return
     let page = here() + by
+    const at = landing ?? view
     // 쪽이 짧으면 가운데 쪽의 앞 쪽이 이미 맨 위에 있을 수 있다. 그때는 한 쪽 더 올라간다.
-    while (by < 0 && page > 0 && HEAD - tops[page] * view.s < view.y + 1) page--
+    while (by < 0 && page > 0 && HEAD - tops[page] * at.s < at.y + 1) page--
     goTo(Math.max(0, Math.min(note.pages.length - 1, page)))
   }
 
@@ -729,10 +731,13 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (!panel.hidden) drawPanel()
   }
 
-  function goTo(page: number) {
-    settle()
-    view.y = HEAD - tops[page] * view.s
-    redraw()
+  function goTo(page: number, zoom?: number) {
+    const at = landing ?? view, s = zoom ? zoom * fitScale(size) : at.s
+    const next = clampView({ s, x: s === at.s ? at.x : 0, y: HEAD - tops[page] * s }, size, tops.at(-1)!)
+    // 먼 쪽은 한 화면 앞에서부터만 움직인다. 다 지나가면 훅 지나가는 것만 보이고 기다려야 한다.
+    const far = next.y - view.y, most = size.h * 1.3
+    if (Math.abs(far) > most * 2 && !calm()) view = { ...view, y: next.y - Math.sign(far) * most }
+    glideTo(next, Math.min(460, 260 + Math.abs(next.y - view.y) * 0.16))
   }
 
   function addPage() {
@@ -854,8 +859,8 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     if (d.do === 'add-page') addPage()
     if (d.do === 'prev') turnPage(-1)
     if (d.do === 'next') turnPage(1)
-    if (d.do === 'zoom-out') zoomTo(nextZoom(view.s / fitScale(size), -1))
-    if (d.do === 'zoom-in') zoomTo(nextZoom(view.s / fitScale(size), 1))
+    if (d.do === 'zoom-out') zoomTo(nextZoom((landing ?? view).s / fitScale(size), -1))
+    if (d.do === 'zoom-in') zoomTo(nextZoom((landing ?? view).s / fitScale(size), 1))
     if (d.do === 'zoom') zoomMenu(b)
     if (d.do === 'more') {
       commitText()
@@ -867,6 +872,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       ])
     }
     if (d.do === 'pages') {
+      if (!panel.hidden) leave(panel, { transform: 'translateX(calc(100% + 12px))' }, 340)
       panel.hidden = !panel.hidden
       if (!panel.hidden) drawPanel()
     }

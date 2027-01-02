@@ -3,6 +3,7 @@ import { getNote, onOffline } from './api.ts'
 import { openEditor } from './editor.ts'
 import { startDots } from './foresee/index.ts'
 import { openLibrary } from './library.ts'
+import { calm } from './motion.ts'
 import { dropTab } from './tabs.ts'
 
 const app = document.querySelector<HTMLElement>('#app')!
@@ -49,7 +50,10 @@ async function show() {
   // 여는 동안 다른 화면으로 옮겼으면 버린다.
   if (mine !== visit) return closeThis()
   close = closeThis
+  const before = app.querySelector('.editor'), first = !app.childElementCount
   app.replaceChildren(root)
+  // 목록과 노트를 오갈 때만. 탭을 바꿀 때는 같은 화면이 깜빡이는 것으로 보인다.
+  if (!first && !calm() && !(before && root.querySelector('.editor'))) root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' })
 }
 
 startDots()

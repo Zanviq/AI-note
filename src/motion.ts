@@ -58,6 +58,12 @@ export function leave(el: HTMLElement, to: Keyframe, ms = 200) {
   const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = el
   Object.assign(ghost.style, { position: 'absolute', inset: 'auto', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, maxWidth: 'none', margin: '0' })
   host.append(ghost)
+  ghost.scrollTop = el.scrollTop
+  const drawn = ghost.querySelectorAll('canvas'), seen = el.getBoundingClientRect() // 복사한 캔버스는 비어 있다
+  el.querySelectorAll('canvas').forEach((canvas, i) => {
+    const r = canvas.getBoundingClientRect()
+    if (canvas.width && r.bottom > seen.top && r.top < seen.bottom) drawn[i].getContext('2d')!.drawImage(canvas, 0, 0)
+  })
   const now = getComputedStyle(el), first = { transform: now.transform, opacity: now.opacity }
   const from = [...el.querySelectorAll('.chat, .said')], into = [...ghost.querySelectorAll('.chat, .said')]
   from.forEach((part, i) => { into[i].scrollTop = part.scrollTop })

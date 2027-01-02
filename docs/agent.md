@@ -19,7 +19,7 @@ GEMINI_API_KEY=…
 | 값 | 뜻 |
 |---|---|
 | `AI_BACKGROUND_USD_PER_DAY` | 뒤에서 미리 하는 일에 하루에 쓸 달러. 기본 1. 넘으면 다음 날까지 쉰다. 직접 물은 것은 막지 않는다 |
-| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_TUTOR`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`(답변), `gemini-embedding-2` |
+| `GEMINI_FAST`, `GEMINI_SMART`, `GEMINI_TUTOR`, `GEMINI_READ`, `GEMINI_EMBED` | 모델 바꾸기. 기본은 `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash`(답변), `gemini-helium`(손글씨), `gemini-embedding-2` |
 | `GEMINI_FAKE=1` | 밖으로 나가지 않고 가짜로 답한다. 진짜 노트에 가짜 내용이 남지 않게 `DATA_DIR`도 정해야 켜진다 |
 
 키가 없으면 필기앱은 그대로 동작하고, AI 작업은 대기열에서 기다린다. `GET /api/agent/status`에서 상태와 오늘 쓴 돈, 용도별 평균 시간을 본다.

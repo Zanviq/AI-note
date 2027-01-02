@@ -1,19 +1,20 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import type { Block, Role } from '../../shared/agent.ts'
+import type { Block, Role, Source } from '../../shared/agent.ts'
 import type { Item, Page, Stroke, TextBox } from '../../src/ink.ts'
 import type { Area, Ctx } from '../area.ts'
 import { readBlocks, saveBlocks } from '../blocks.ts'
+import { AiError } from '../gemini.ts'
 import { findFigures, linkMemos } from './context.ts'
 import { groupLines, splitImage, splitInk, textWidth, type Box, type Ink, type Line } from './lines.ts'
 import { roleOf } from './role.ts'
 import { work } from './thread.ts'
 import type { ScanLine } from './worker.ts'
 
-/** 읽는 방법이 나아지면 올린다. 서버가 켜질 때 옛 방법으로 읽은 쪽을 다시 읽는다. */
-const VERSION = 1
-/** 한 번에 Gemini에 보내는 줄 수 */
-const BATCH = 24
+/** 읽는 방법이 나아지면 올린다. 서버가 켜질 때 옛 방법으로 읽은 쪽을 다시 읽는다. 필기와 PDF를 따로 센다. */
+const INK_VERSION = 2, PDF_VERSION = 1
+/** 한 번에 Gemini에 보내는 줄 수. 적게 나누면 빠르고 조금 더 정확하다. */
+const BATCH = 10
 
 type Target = { noteId: string; pageId: string }
 /** by: device는 이 컴퓨터에서 읽은 첫 결과, ai는 Gemini가 다시 읽은 것 */
@@ -31,7 +32,7 @@ const TABLES = `
   INSERT OR IGNORE INTO jobs (kind, key, noteId, payload, priority, addedAt, runAt)
     SELECT DISTINCT 'recognize.page', s.noteId || '/' || s.page, s.noteId, json_object('noteId', s.noteId, 'pageId', s.page), -1, 0, 0
     FROM strokes s JOIN notes n ON n.id = s.noteId LEFT JOIN recognize_pages r ON r.noteId = s.noteId AND r.pageId = s.page
-    WHERE n.trashedAt IS NULL AND coalesce(r.ink, 0) < ${VERSION};
+    WHERE n.trashedAt IS NULL AND coalesce(r.ink, 0) < ${INK_VERSION};
   INSERT OR IGNORE INTO jobs (kind, key, noteId, payload, priority, addedAt, runAt)
     SELECT 'recognize.pdf', id, id, json_object('noteId', id), -1, 0, 0 FROM notes WHERE trashedAt IS NULL AND file IS NOT NULL;
 `
@@ -41,7 +42,7 @@ const keyOf = ({ noteId, pageId }: Target) => `${noteId}/${pageId}`
 
 /** 줄을 통째로 옮겨도 다시 읽지 않게, 줄의 왼쪽 위를 기준으로 한 모양만 본다. */
 const hashInk = ({ strokes, box }: Line) =>
-  sha(strokes.map((s) => s.points.map(([x, y]) => `${Math.round(x - box.x)},${Math.round(y - box.y)}`).join(' ')).sort().join('|'))
+  sha(`${INK_VERSION}/` + strokes.map((s) => s.points.map(([x, y]) => `${Math.round(x - box.x)},${Math.round(y - box.y)}`).join(' ')).sort().join('|'))
 
 function cache({ db }: Ctx, noteId: string) {
   const get = db.prepare('SELECT data FROM recognize_lines WHERE noteId = ? AND hash = ?')
@@ -55,6 +56,12 @@ function cache({ db }: Ctx, noteId: string) {
 const noteOf = ({ db }: Ctx, noteId: string) => {
   const row = db.prepare('SELECT file, pages FROM notes WHERE id = ? AND trashedAt IS NULL').get(noteId)
   return row && { file: row.file as string | null, pages: JSON.parse(row.pages as string) as Page[] }
+}
+
+/** 강조 표시는 글씨 영역(server/style)이 적는다. 쪽을 다시 써도 남도록 같은 줄의 것을 옮긴다. */
+function save(ctx: Ctx, { noteId, pageId }: Target, source: Source, blocks: Block[]) {
+  const old = new Map(readBlocks(ctx.db, { noteId, pageId }).map((b) => [b.id, b.emphasis]))
+  saveBlocks(ctx.db, noteId, pageId, source, blocks.map((b) => (old.get(b.id) ? { ...b, emphasis: old.get(b.id) } : b)))
 }
 
 // ---- 손글씨와 타자로 쓴 글 ----
@@ -91,7 +98,7 @@ function writeInk(ctx: Ctx, target: Target) {
       text: read?.text || '그림', confidence: read?.confidence ?? 0, strokeIds: strokes.map((s) => s.id),
     }
   })
-  saveBlocks(ctx.db, target.noteId, target.pageId, 'ink', [...linkMemos(blocks, pdf, marks), ...figures])
+  save(ctx, target, 'ink', [...linkMemos(blocks, pdf, marks), ...figures])
   return { left, drawings }
 }
 
@@ -116,7 +123,7 @@ function writeText(ctx: Ctx, target: Target) {
       return [{ id: `t-${sha(`${keyOf(target)}/${item.id}/${n}`)}`, ...target, source: 'text', role: roleOf(text), text, confidence: 1, box: { x: words[0].box.x, y, w: width(text), h }, words }]
     })
   })
-  saveBlocks(ctx.db, target.noteId, target.pageId, 'text', blocks)
+  save(ctx, target, 'text', blocks)
 }
 
 async function readPage(target: Target, ctx: Ctx) {
@@ -134,7 +141,7 @@ async function readPage(target: Target, ctx: Ctx) {
   const { left, drawings } = writeInk(ctx, target)
   writeText(ctx, target)
   ctx.db.prepare(`INSERT INTO recognize_pages (noteId, pageId, ink) VALUES (?, ?, ?)
-    ON CONFLICT DO UPDATE SET ink = excluded.ink`).run(target.noteId, target.pageId, VERSION)
+    ON CONFLICT DO UPDATE SET ink = excluded.ink`).run(target.noteId, target.pageId, INK_VERSION)
   finish(ctx, target, left.length + drawings.length > 0)
 }
 
@@ -152,7 +159,7 @@ async function readPdf({ noteId }: { noteId: string }, ctx: Ctx, signal: AbortSi
   const path = join(ctx.files, note.file)
   for (const { id: pageId, pdf } of note.pages) {
     if (!pdf) continue
-    const target = { noteId, pageId }, stamp = `${VERSION}/${note.file}/${pdf}`
+    const target = { noteId, pageId }, stamp = `${PDF_VERSION}/${note.file}/${pdf}`
     if (done.get(noteId, pageId)?.pdf === stamp) continue
     signal.throwIfAborted()
     const lines = await work('text', path, pdf)
@@ -171,7 +178,7 @@ async function readPdf({ noteId }: { noteId: string }, ctx: Ctx, signal: AbortSi
     }
     const sizes = lines.flatMap((l) => Array<number>(l.text.length).fill(l.size)).sort((a, b) => a - b)
     const usual = sizes[sizes.length >> 1]
-    saveBlocks(ctx.db, noteId, pageId, 'pdf', lines.map(({ text, box, words, size, bold }, n): Block => ({
+    save(ctx, target, 'pdf', lines.map(({ text, box, words, size, bold }, n): Block => ({
       id: `p-${sha(`${keyOf(target)}/${n}`)}`, ...target, source: 'pdf', text, box, words, confidence: 1,
       role: size > usual * 1.2 || (bold && text.length < 40) ? 'heading' : roleOf(text),
     })))
@@ -197,7 +204,7 @@ function writeScan(ctx: Ctx, target: Target) {
       text: read.text, latex: read.latex, confidence: read.confidence, box, words: splitImage(box, atoms, read.text),
     }]
   })
-  saveBlocks(ctx.db, target.noteId, target.pageId, 'pdf', blocks)
+  save(ctx, target, 'pdf', blocks)
   return { page, left }
 }
 
@@ -225,9 +232,9 @@ const SCHEMA = {
   },
 }
 
-async function askAi(ctx: Ctx, image: Uint8Array, count: number, use: string, signal: AbortSignal) {
+async function askAi(ctx: Ctx, image: Uint8Array, count: number, use: string, signal: AbortSignal, model: 'read' | 'fast') {
   const rows = await ctx.gemini.json({
-    use, system: SYSTEM, schema: SCHEMA, thinking: 'minimal', signal,
+    use, model, system: SYSTEM, schema: SCHEMA, thinking: 'minimal', signal,
     input: [{ inlineData: { mimeType: 'image/png', data: Buffer.from(image).toString('base64') } }, { text: `Rows: ${count}` }],
   }) as { n: number; text: string; latex?: string; role: Role; sure: number }[]
   const found: (Read | undefined)[] = Array(count).fill(undefined)
@@ -242,6 +249,26 @@ async function askAi(ctx: Ctx, image: Uint8Array, count: number, use: string, si
   return found
 }
 
+const byRefusal = (ask: () => Promise<string>) => ask().catch((error) => {
+  if (error instanceof AiError && error.code === 'blocked') return ''
+  throw error
+})
+
+const batches = <T>(all: T[]) => Array.from({ length: Math.ceil(all.length / BATCH) }, (_, i) => all.slice(i * BATCH, (i + 1) * BATCH))
+
+/** 멀쩡한 글도 Gemini가 안전 기준으로 거절할 때가 있다. 반씩 나눠 거절된 줄만 가려내고, 그 줄은 이 컴퓨터에서 읽은 것을 쓴다. */
+async function byHalves<T>(all: T[], read: (part: T[]) => Promise<void>, refused: (one: T) => void): Promise<void> {
+  try {
+    await read(all)
+  } catch (error) {
+    if (!(error instanceof AiError) || error.code !== 'blocked') throw error
+    if (all.length === 1) return refused(all[0])
+    const half = all.length >> 1
+    await byHalves(all.slice(0, half), read, refused)
+    await byHalves(all.slice(half), read, refused)
+  }
+}
+
 async function improve(target: Target, ctx: Ctx, signal: AbortSignal) {
   const note = noteOf(ctx, target.noteId)
   if (!note?.pages.some((page) => page.id === target.pageId)) return
@@ -253,25 +280,23 @@ async function improve(target: Target, ctx: Ctx, signal: AbortSignal) {
     else reads.put(hash, { text: '', confidence: 0, ...old, by: 'ai' })
   }
   const { left: ink, drawings } = writeInk(ctx, target)
-  for (let i = 0; i < ink.length; i += BATCH) {
-    const some = ink.slice(i, i + BATCH)
-    const found = await askAi(ctx, await work('inkSheet', some), some.length, 'recognize.ink', signal)
-    some.forEach((line, n) => keep(hashInk(line), found[n]))
-  }
+  await Promise.all(batches(ink).map((some) => byHalves(some, async (part) => {
+    const found = await askAi(ctx, await work('inkSheet', part), part.length, 'recognize.ink', signal, 'read')
+    part.forEach((line, n) => keep(hashInk(line), found[n]))
+  }, (line) => keep(hashInk(line), undefined))))
   for (const drawing of drawings) {
     const image = Buffer.from(await work('figure', drawing)).toString('base64')
-    const text = await ctx.gemini.text({
+    const text = await byRefusal(() => ctx.gemini.text({
       use: 'recognize.figure', system: FIGURE, thinking: 'minimal', maxTokens: 300, signal,
       input: [{ inlineData: { mimeType: 'image/png', data: image } }, { text: '이 그림은 무엇인가?' }],
-    })
+    }))
     reads.put(hashInk(drawing), { text: text.trim().slice(0, 600), confidence: 0.7, by: 'ai' })
   }
   const { page, left } = writeScan(ctx, target)
-  for (let i = 0; i < left.length; i += BATCH) {
-    const some = left.slice(i, i + BATCH)
-    const found = await askAi(ctx, await work('scanSheet', join(ctx.files, note.file!), page, some.map((l) => l.box)), some.length, 'recognize.scan', signal)
-    some.forEach((line, n) => keep(scanKey(page, line.box), found[n]))
-  }
+  await Promise.all(batches(left).map((some) => byHalves(some, async (part) => {
+    const found = await askAi(ctx, await work('scanSheet', join(ctx.files, note.file!), page, part.map((l) => l.box)), part.length, 'recognize.scan', signal, 'fast')
+    part.forEach((line, n) => keep(scanKey(page, line.box), found[n]))
+  }, (line) => keep(scanKey(page, line.box), undefined))))
   writeInk(ctx, target)
   writeScan(ctx, target)
   ctx.emit('read', target)

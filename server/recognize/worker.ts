@@ -51,7 +51,7 @@ const jobs = {
   inkSheet(lines: Line[]) {
     return png(stack(lines.map(({ strokes, em }) => {
       const box = boxOf(strokes), scale = Math.min(LETTER / em, WIDEST / box.w)
-      return drawInk(strokes, box, scale, 10, 3)
+      return drawInk(strokes, box, scale, 10, 2)
     })))
   },
   figure({ strokes, box }: Line) {

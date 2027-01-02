@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { degrees, PDFDocument, StandardFonts } from '@cantoo/pdf-lib'
 import { readBlocks } from '../server/blocks.ts'
+import { AiError } from '../server/gemini.ts'
 import { boxOf, groupLines, splitInk } from '../server/recognize/lines.ts'
 import { roleOf } from '../server/recognize/role.ts'
 import { createApi } from '../server.ts'
@@ -100,6 +101,25 @@ test('Gemini가 다시 읽은 글로 바꾸고, 엉뚱한 줄 번호는 버린�
   await ctx.jobs.flush('recognize.page', 'n/a')
   await ctx.jobs.flush('recognize.ai', 'n/a')
   assert.equal(calls, 1)
+})
+
+test('Gemini가 한 줄을 거절해도 나머지 줄은 읽는다', async (t) => {
+  let calls = 0
+  const { ctx, insert, save, blocks } = start(t, {
+    'recognize.ink': ({ input }) => {
+      const n = Number(input[1].text.match(/\d+/)[0])
+      // 첫 줄이 든 묶음은 언제나 거절한다
+      if ([10, 5, 2].includes(n) && calls++ < 3) throw new AiError('blocked')
+      if (n === 1 && calls++ === 3) throw new AiError('blocked')
+      return Array.from({ length: n }, (_, i) => ({ n: i + 1, text: '읽음', role: 'body', sure: 0.9 }))
+    },
+  })
+  insert('n', note(null, [{ id: 'a', h: 1414 }]))
+  save(strokes)
+  await ctx.jobs.flush('recognize.page', 'n/a')
+  const first = blocks()[0].text
+  await ctx.jobs.flush('recognize.ai', 'n/a')
+  assert.deepEqual(blocks().map((b) => b.text), [first, ...Array(9).fill('읽음')])
 })
 
 test('PDF의 글자 층을 낱말 자리까지 읽는다. 돌려진 쪽도 맞는다', async (t) => {

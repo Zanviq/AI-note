@@ -11,6 +11,7 @@ export const VECTOR = 768
  * https://aistudio.google.com/docs/pricing
  */
 const PRICES: Record<string, [number, number, number]> = {
+  'gemini-helium': [1.5, 0.075, 7.5],
   'gemini-3.8-flash': [1.5, 0.15, 7.5],
   'gemini-3.6-flash': [1.5, 0.15, 7.5],
   'gemini-3.5-flash-lite': [0.3, 0.03, 2.5],
@@ -49,8 +50,8 @@ export type Content = { role: 'user' | 'model'; parts: Part[] }
 export type Prompt = {
   /** 무엇에 쓰는 호출인지. 기록과 가짜 응답을 찾는 이름이다. 예: 'answer.plan' */
   use: string
-  /** fast: 빠르고 싼 것, smart: 판단이 필요한 것, tutor: 학생이 기다리는 답변(평가 모음으로 고른 것). 기본은 fast */
-  model?: 'fast' | 'smart' | 'tutor'
+  /** fast: 빠르고 싼 것, smart: 판단이 필요한 것, tutor: 학생이 기다리는 답변(평가 모음으로 고른 것), read: 흘려 쓴 글씨 읽기(docs/recognize.md의 비교로 고른 것). 기본은 fast */
+  model?: 'fast' | 'smart' | 'tutor' | 'read'
   system?: string
   /** 글 하나, 조각들, 또는 주고받은 대화 전체 */
   input: string | Part[] | Content[]
@@ -77,6 +78,7 @@ export function createGemini(db: DatabaseSync, { key, fakes, fetch: send = fetch
     fast: process.env.GEMINI_FAST || 'gemini-3.5-flash-lite',
     smart: process.env.GEMINI_SMART || 'gemini-3.8-flash',
     tutor: process.env.GEMINI_TUTOR || 'gemini-3.6-flash',
+    read: process.env.GEMINI_READ || 'gemini-helium',
     embed: process.env.GEMINI_EMBED || 'gemini-embedding-2',
   }
   let badKey = false

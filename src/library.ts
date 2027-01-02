@@ -134,24 +134,24 @@ export async function openLibrary(root: HTMLElement, place: string, fail: (error
   }
   const noteMenu = (note: Note, anchor: Element): Entry[] => trash
     ? [
-        { label: '복원', run: () => act(patchNote(note.id, { trashedAt: null })) },
-        { label: '영구 삭제', danger: true, run: () => remove(note) },
+        { label: '복원', icon: 'undo', run: () => act(patchNote(note.id, { trashedAt: null })) },
+        { label: '영구 삭제', icon: 'trash', danger: true, run: () => remove(note) },
       ]
     : [
-        { label: '이름 바꾸기', run: () => rename(note) },
-        { label: '폴더로 옮기기', run: () => menu(anchor, [
+        { label: '이름 바꾸기', icon: 'edit', run: () => rename(note) },
+        { label: '폴더로 옮기기', icon: 'folder', run: () => menu(anchor, [
           { label: '문서 (폴더 밖)', checked: note.folderId === null, run: () => act(patchNote(note.id, { folderId: null })) },
           ...folders.map((f) => ({ label: f.name, checked: note.folderId === f.id, run: () => { act(patchNote(note.id, { folderId: f.id })) } })),
         ]) },
-        { label: 'PDF로 내보내기', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
-        { label: '휴지통으로', danger: true, run: () => {
+        { label: 'PDF로 내보내기', icon: 'export', run: () => { busy('PDF를 만드는 중이에요…', exportNote(note)).catch((error) => fail(error, 'PDF로 내보내지 못했어요. 다시 해 보세요.')) } },
+        { label: '휴지통으로', icon: 'trash', danger: true, run: () => {
           dropTab(note.id)
           act(patchNote(note.id, { trashedAt: Date.now() }))
         } },
       ]
   const folderMenu = (folder: Folder): Entry[] => [
-    { label: '이름과 색 바꾸기', run: () => { askFolder(folder).catch(fail) } },
-    { label: '폴더 삭제', danger: true, run: () => {
+    { label: '이름과 색 바꾸기', icon: 'edit', run: () => { askFolder(folder).catch(fail) } },
+    { label: '폴더 삭제', icon: 'trash', danger: true, run: () => {
       if (confirm(`"${folder.name}" 폴더를 삭제할까요? 안에 있는 문서는 폴더 밖으로 옮겨져요.`)) act(deleteFolder(folder.id))
     } },
   ]

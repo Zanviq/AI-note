@@ -1,4 +1,4 @@
-import { icon } from './icons.ts'
+import { icon, penArt } from './icons.ts'
 import { drawItem, type Kind, type Point } from './ink.ts'
 import { COLORS, popup, swatches } from './ui.ts'
 
@@ -40,31 +40,8 @@ const DEFAULTS: Tools = {
 }
 const MAX_PENS = 20
 
-const icons = new Map<string, string>()
-
-/** 펜 단추: 그 펜으로 그은 획을 그대로 보여 준다. */
-function penIcon(p: Pen) {
-  const key = [sortOf(p), p.color, p.width].join()
-  let src = icons.get(key)
-  if (!src) {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 108, height: 108 })
-    const ctx = canvas.getContext('2d')!
-    ctx.scale(3, 3)
-    // 세 굽이 곡선. 작은 칸에 들어가도록 두께는 줄여서 보여 준다.
-    const curve = (t: number): Point => [6.5 + 23 * t, 18 - Math.sin(t * Math.PI * 2.6 - 0.5) * (9.5 - 1.5 * t), 0.35 + 0.4 * Math.sin(t * Math.PI), 0]
-    const marker = p.tool === 'marker'
-    const thick = p.kind === 'brush' ? 3.5 + p.width * 0.22 : p.kind === 'dash' ? 1.2 + p.width * 0.3 : 1.4 + p.width * 0.5
-    drawItem(ctx, {
-      id: '', page: '', at: 0, tool: p.tool, kind: p.kind, color: p.color, opacity: marker ? 0.55 : 1,
-      width: marker ? Math.min(16, 8 + p.width / 6) : Math.min(7.5, thick),
-      points: marker ? [[10, 23, 0.5, 0], [26, 13, 0.5, 0]] : Array.from({ length: 41 }, (_, i) => curve(i / 40)),
-    }, false)
-    src = canvas.toDataURL()
-    if (icons.size >= 200) icons.clear()
-    icons.set(key, src)
-  }
-  return `<img src="${src}" width="36" height="36" alt="" draggable="false">`
-}
+/** 이름표에 긋는 줄의 굵기. 형광펜은 훨씬 굵으므로 따로 줄여 7px 안에서 차이가 보이게 한다. */
+const penIcon = (p: Pen) => penArt(sortOf(p), p.color, p.tool === 'marker' ? 3 + p.width / 15 : Math.min(7, 0.8 + p.width * 0.35))
 
 export function createToolbar(host: HTMLElement, on: { change: () => void; image: () => void; clearPage: () => void }) {
   const tools: Tools = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tools') ?? '{}') }
@@ -144,7 +121,7 @@ export function createToolbar(host: HTMLElement, on: { change: () => void; image
     settings(`[data-pen="${index}"]`, () => `
       <canvas class="sample" width="544" height="144" role="img" aria-label="지금 설정으로 그은 획"></canvas>
       <div class="sorts" role="radiogroup" aria-label="펜 종류">${Object.entries(SORTS).map(([name, { name: label }]) => `
-        <label><input type="radio" name="sort" value="${name}"${name === sortOf(p) ? ' checked' : ''}><span>${penIcon(pen(name as SortName, p.color))}${label}</span></label>`).join('')}
+        <label><input type="radio" name="sort" value="${name}"${name === sortOf(p) ? ' checked' : ''}><span>${penIcon(pen(name as SortName, p.color))}<b>${label}</b></span></label>`).join('')}
       </div>
       <div class="slides">${slider('width', '두께', p.width, ...SORTS[sortOf(p)].range)}
       ${SORTS[sortOf(p)].opacity === 1 ? '' : slider('opacity', '진하기', Math.round(p.opacity * 100), 10, 100, 5, '%')}</div>

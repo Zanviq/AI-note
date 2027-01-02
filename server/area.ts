@@ -35,6 +35,8 @@ export type Area = {
    */
   routes?: Record<string, (call: Call, ctx: Ctx) => unknown>
   on?: { [K in keyof Events]?: (event: Events[K], ctx: Ctx) => void }
+  /** 이 노트에 딸린 파일의 이름. 노트를 완전히 지울 때 함께 지운다. */
+  files?(noteId: string, ctx: Ctx): string[]
   /** GEMINI_FAKE=1일 때의 응답. 이름은 호출의 use와 같다. */
   fakes?: Fakes
 }

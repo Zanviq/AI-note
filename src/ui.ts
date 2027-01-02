@@ -1,4 +1,5 @@
 import { icon, type IconName } from './icons.ts'
+import { calm } from './motion.ts'
 
 /** 여럿 중 하나를 고르는 단추 묶음 */
 export const segments = (key: string, options: Record<string, string>, value: string) =>
@@ -16,6 +17,15 @@ export const swatches = (name: string, value: string, colors = COLORS) =>
   `<div class="swatches">${colors.map((c) =>
     `<label style="--c:${c}"><input type="radio" name="${name}" value="${c}" aria-label="${c}"${c === value ? ' checked' : ''}><span></span></label>`).join('')}</div>`
 
+/** 창을 닫는다. 이미 닫힌 것이므로 사라지는 동안에는 눌리지 않는다. */
+function fadeAway(box: HTMLElement) {
+  if (calm()) return box.remove()
+  box.inert = true
+  box.classList.add('away')
+  if (box instanceof HTMLDialogElement) box.show() // 닫힌 뒤에도 사라지는 모습이 보이게 한다. 뒤는 막지 않는다
+  box.animate([{}, { opacity: 0, scale: 0.97 }], { duration: 130, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {}).finally(() => box.remove())
+}
+
 /** 기준 단추 아래에 창을 띄운다. 바깥을 누르거나 Esc를 누르면 닫힌다. */
 export function popup(anchor: Element, className: string, onClose = () => {}) {
   const box = document.createElement('div')
@@ -25,7 +35,7 @@ export function popup(anchor: Element, className: string, onClose = () => {}) {
   const close = () => {
     if (stop.signal.aborted) return
     stop.abort()
-    box.remove()
+    fadeAway(box)
     onClose()
   }
   const outside = (e: Event) => { if (!box.contains(e.target as Node)) close() }
@@ -95,7 +105,7 @@ export function ask(title: string, fields: string) {
   return new Promise<FormData | null>((resolve) => {
     dialog.onclose = () => {
       resolve(dialog.returnValue === 'ok' ? new FormData(dialog.querySelector('form')!) : null)
-      dialog.remove()
+      fadeAway(dialog)
     }
   })
 }

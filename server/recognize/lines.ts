@@ -72,7 +72,38 @@ function isBar(bar: Shape, upper: Shape[], lower: Shape[], em: number) {
   return beside(upper, (o) => o.y1 <= bar.cy + em * 0.1 && bar.cy - o.y1 < em * 0.5) && beside(lower, (o) => o.y0 >= bar.cy - em * 0.1 && o.y0 - bar.cy < em * 0.5)
 }
 
+const isDot = (s: Shape) => Math.max(s.w, s.h) <= 4
+const endOf = ({ ink }: Shape) => ink.at + (ink.points.at(-1)![3] || 0)
+const apart = (a: Shape, b: Shape) => Math.hypot(a.cx - b.cx, a.cy - b.cy)
+
+/**
+ * 비서를 부르려고 두드린 자국. 쓰다가 쉬고 같은 자리를 잇달아 누른 점들과, 그 곁을 곧 다시 누른 점이다.
+ * 마침표나 쌍점은 글자에 이어 찍거나 자리가 다르다. 노트에는 그대로 두고 읽을 때만 뺀다.
+ */
+export function findTaps(strokes: Ink[]): Set<string> {
+  const all = strokes.filter((s) => s.tool === 'pen' && s.points.length).map(shape).sort((a, b) => a.ink.at - b.ink.at)
+  const taps = new Set<Shape>()
+  all.forEach((s, i) => {
+    const next = all[i + 1], pause = i ? s.ink.at - endOf(all[i - 1]) : Infinity
+    if (!isDot(s) || !next || !isDot(next) || apart(s, next) > 6) return
+    const gap = next.ink.at - endOf(s)
+    // 쉬지 않고 눌렀어도 똑같은 자리를 빠르게 두 번 누른 것은 글씨가 아니다.
+    if (gap < 900 && (pause > 500 || taps.has(s)) || gap < 400 && apart(s, next) < 1.5) { taps.add(s); taps.add(next) }
+  })
+  for (const tap of [...taps]) for (const s of all) {
+    if (isDot(s) && apart(s, tap) < 40 && s.ink.at > tap.ink.at && s.ink.at - tap.ink.at < 5000) taps.add(s)
+  }
+  return new Set([...taps].map((s) => s.ink.id))
+}
+
 export function groupLines(strokes: Ink[]): Sorted {
+  const taps = findTaps(strokes)
+  const found = groupTwice(taps.size ? strokes.filter((s) => !taps.has(s.id)) : strokes)
+  // 점만 있는 줄은 글이 아니다.
+  return { ...found, lines: found.lines.filter((line) => !line.strokes.every((s) => isDot(shape(s)))) }
+}
+
+function groupTwice(strokes: Ink[]): Sorted {
   const first = groupWith(strokes)
   if (!first.lines.length) return first
   // 획의 크기로 어림한 글자 크기를, 묶인 줄의 실제 높이로 고쳐 한 번 더 묶는다.

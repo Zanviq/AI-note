@@ -1,8 +1,10 @@
 import type { MarkStyle, Region, Step } from '../../shared/agent.ts'
+import { MAX_PIECES, isFile, readPiece } from '../../shared/sheet.ts'
 import { PAGE_W, type Box } from '../ink.ts'
 
 const STYLES: MarkStyle[] = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 8000
+const isSlot = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < MAX_PIECES
 const isId = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 100
 
 /** 쪽 밖으로 나간 상자는 쪽 안으로 자르고, 쓸 수 없는 상자는 버린다. */
@@ -31,6 +33,14 @@ export function readStep(v: any): Step | undefined {
     case 'write': return region && isText(v.text) ? { do: 'write', region, text: v.text, ...(isText(v.latex) ? { latex: v.latex } : {}) } : undefined
     case 'wait': return Number.isFinite(v.ms) ? { do: 'wait', ms: Math.max(0, Math.min(4000, v.ms)) } : undefined
     case 'back': return { do: 'back' }
+    case 'sheet': return region && isId(v.id) && isText(v.title) ? { do: 'sheet', id: v.id, title: v.title.trim().slice(0, 60), region } : undefined
+    case 'put': {
+      const piece = readPiece(v.piece)
+      return piece && isId(v.sheet) && isSlot(v.at) ? { do: 'put', sheet: v.sheet, at: v.at, piece } : undefined
+    }
+    case 'fill': return isId(v.sheet) && isSlot(v.at) && (v.file === null || isFile(v.file)) ? { do: 'fill', sheet: v.sheet, at: v.at, file: v.file } : undefined
+    case 'point': return isId(v.sheet) && isSlot(v.at) && isText(v.text) ? { do: 'point', sheet: v.sheet, at: v.at, text: v.text, style: STYLES.includes(v.style) ? v.style : 'underline' } : undefined
+    case 'fold': return isId(v.sheet) ? { do: 'fold', sheet: v.sheet } : undefined
   }
 }
 

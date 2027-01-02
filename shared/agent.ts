@@ -1,5 +1,5 @@
 /** 학습 비서의 서버와 화면이 함께 쓰는 약속. 설명은 docs/agent.md에 있다. */
-import type { Box } from '../src/ink.ts'
+import type { Box, Item } from '../src/ink.ts'
 
 /** 쪽 좌표(폭 1000, 높이 page.h)의 한 자리. 옛 노트끼리는 쪽 아이디가 겹치므로 늘 noteId와 함께 쓴다. */
 export type Region = { noteId: string; pageId: string; box: Box }
@@ -25,6 +25,55 @@ export type Block = Region & {
   nearBlockId?: string
 }
 
+export type Place9 = 'top-left' | 'top' | 'top-right' | 'left' | 'center' | 'right' | 'bottom-left' | 'bottom' | 'bottom-right'
+export type Dir8 = 'up' | 'up-right' | 'right' | 'down-right' | 'down' | 'down-left' | 'left' | 'up-left'
+
+/**
+ * AI 필기 종이에 올리는 것 하나. 자리는 적지 않는다. 화면이 위에서 아래로 놓는다.
+ * 만들거나 받은 것은 shared/sheet.ts의 readPiece로 확인한다.
+ */
+export type Piece =
+  /** 글 속의 $…$는 수식 */
+  | { kind: 'text'; text: string }
+  | { kind: 'formula'; latex: string; /** 이 줄에서 한 일 */ why?: string }
+  /** links의 번호는 nodes의 순서(0부터) */
+  | { kind: 'flow'; nodes: string[]; links: [from: number, to: number, label?: string][] }
+  /** 둘 이상이 차례로 주고받는 것. 위에서 아래로 시간이 흐른다. */
+  | { kind: 'lanes'; who: string[]; sends: [from: number, to: number, label: string][] }
+  /** f는 x의 식. shared/sheet.ts의 compile이 읽는 것만 쓴다. */
+  | { kind: 'plot'; curves: { f: string; label?: string }[]; x: [number, number]; points?: { x: number; y: number; label: string }[] }
+  | { kind: 'table'; head: string[]; rows: string[][] }
+  /** 좌표를 맡기면 방향이 틀리므로 자리는 아홉 칸, 방향은 여덟 가지에서 고른다. */
+  | {
+    kind: 'scene'
+    things: { id: string; shape: 'circle' | 'box' | 'ground' | 'wave'; place: Place9; size: 's' | 'm' | 'l' }[]
+    arrows: { from: string; toward: Dir8; label: string }[]
+  }
+  /** 그림은 나중에 fill로 온다. */
+  | { kind: 'image'; caption: string }
+
+/** 저장된 AI 필기 종이 한 장. 학생의 필기(strokes)와 따로 둔다. */
+export type Sheet = {
+  id: string
+  noteId: string
+  pageId: string
+  /** 어느 질문의 설명인지 */
+  askId: string | null
+  title: string
+  /** 질문한 줄(쪽 좌표) */
+  anchor: Box
+  /** open 펼침, folded 질문한 줄 옆의 탭, side 화면 가장자리의 탭 */
+  state: 'open' | 'folded' | 'side'
+  /** 학생이 옮겨 둔 자리. 없으면 화면이 정한다. */
+  place: { x: number; y: number } | null
+  pieces: Piece[]
+  /** 그린 결과. 폭이 1000인 종이의 좌표이고 page는 종이의 아이디다. */
+  items: Item[]
+  /** 종이의 높이 */
+  h: number
+  at: number
+}
+
 /** 설명 대본의 한 줄. 답변 엔진이 만드는 대로 흘려보내고 화면이 차례로 재생한다. */
 export type Step =
   /** 기다리는 동안 잠깐 보이는 말. 저장하지 않는다. */
@@ -37,6 +86,16 @@ export type Step =
   | { do: 'wait'; ms: number }
   /** 질문한 곳으로 돌아가기 */
   | { do: 'back' }
+  /** AI 필기 종이를 편다. region은 질문한 줄. 한 대본에 한 장이다. */
+  | { do: 'sheet'; id: string; title: string; region: Region }
+  /** 종이에 하나를 쓴다. at은 몇 번째 조각인지(0부터 차례로, MAX_PIECES개까지) */
+  | { do: 'put'; sheet: string; at: number; piece: Piece }
+  /** image 조각의 그림이 왔다(files 폴더의 이름). null이면 못 만들었다. 차례를 기다리지 않고 바로 보인다. */
+  | { do: 'fill'; sheet: string; at: number; file: string | null }
+  /** at번째 조각에 쓴 글 text를 다시 짚는다. */
+  | { do: 'point'; sheet: string; at: number; text: string; style: MarkStyle }
+  /** 설명이 끝났다. 학생이 쓰거나 쪽을 넘기면 접는다. */
+  | { do: 'fold'; sheet: string }
 
 export type Ask = {
   /** 화면이 만든다. 이어 물을 때 followUpOf로 가리킨다. */

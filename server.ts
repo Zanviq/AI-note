@@ -7,6 +7,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
 import { createAgent, type AgentOptions } from './server/agent.ts'
 import { HttpError, check, isId } from './server/http.ts'
+import { isFile } from './shared/sheet.ts'
 
 const MAX_JSON = 20 * 1024 * 1024
 const MAX_FILE = 200 * 1024 * 1024
@@ -21,7 +22,6 @@ function knownHost(host = '') {
 }
 
 type Check = (v: any) => boolean
-const isFile = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}\.(pdf|png|jpg|webp|gif)$/.test(v)
 const isText = (max: number): Check => (v) => typeof v === 'string' && v.length <= max
 const isTime: Check = (v) => Number.isSafeInteger(v)
 const orNull = (rule: Check): Check => (v) => v === null || rule(v)
@@ -155,8 +155,9 @@ export function createApi(dataDir: string, options?: AgentOptions) {
     const note = db.prepare('SELECT file, cover FROM notes WHERE id = ?').get(id)
     // shortcut: 지운 사진의 파일은 노트를 영구 삭제할 때까지 남는다. 용량이 문제가 되면 안 쓰는 파일을 정리한다.
     const pictures = db.prepare(`SELECT data ->> '$.file' AS file FROM strokes WHERE noteId = ? AND data ->> '$.tool' = 'image'`).all(id)
+    const drawn = agent.filesOf(id)
     db.prepare('DELETE FROM notes WHERE id = ?').run(id)
-    for (const name of [note?.file, note?.cover, ...pictures.map((p) => p.file)]) {
+    for (const name of [note?.file, note?.cover, ...pictures.map((p) => p.file), ...drawn]) {
       if (isFile(name)) rmSync(join(files, name), { force: true })
     }
     return {}

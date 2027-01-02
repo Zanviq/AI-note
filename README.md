@@ -19,6 +19,7 @@ npm run live     # 서버를 켜 두고, GitHub의 main이 바뀌면 15초 안�
 ```
 
 노트는 `data/notes.db`(SQLite)에, PDF와 사진은 `data/files`에 저장된다. 백업할 때는 `data` 폴더를 통째로 복사한다. 위치는 `DATA_DIR`로 바꾼다.
+`npm run live`는 서버 코드가 바뀌어 서버를 다시 켤 때마다 `data/backups`에 그 직전의 `notes.db`를 남긴다. PDF와 사진은 남기지 않는다.
 획마다 좌표, 필압, 시간을 남기므로 나중에 손글씨 인식에 쓸 수 있다.
 
 IP 주소나 `localhost`가 아닌 도메인으로 열려면 `ALLOWED_HOSTS=note.example.com`처럼 허용할 도메인을 적는다.

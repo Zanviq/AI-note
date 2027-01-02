@@ -2,7 +2,7 @@ import { agent } from '../agent.ts'
 import { BLANK_HAND, type Hand } from './types.ts'
 
 export { mark } from './mark.ts'
-export { write, SMALLEST, type Written } from './write.ts'
+export { measure, write, SMALLEST, type Written } from './write.ts'
 export { BLANK_HAND, type Hand, type Inked } from './types.ts'
 
 let cached: { hand: Promise<Hand>; at: number } | undefined

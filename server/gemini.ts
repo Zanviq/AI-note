@@ -263,7 +263,9 @@ export function createGemini(db: DatabaseSync, { key, fakes, fetch: send = fetch
 
 function explain(status: number, body: string) {
   const message = `${status} ${body.slice(0, 500)}`
-  if (status === 401 || status === 403 || body.includes('API_KEY_INVALID')) return new AiError('key', message)
+  // 그 모델만 쓸 수 없는 403이면 키는 멀쩡하다. 키 오류로 보면 다른 모델까지 모두 멈춘다.
+  const onlyModel = status === 403 && /\bmodels?\b/i.test(body) && !/api[ _]key/i.test(body)
+  if (!onlyModel && (status === 401 || status === 403 || body.includes('API_KEY_INVALID'))) return new AiError('key', message)
   if (status === 429 || status === 503) {
     return new AiError('busy', message, Number(/"retryDelay":\s*"([\d.]+)s"/.exec(body)?.[1] ?? 0) * 1000)
   }

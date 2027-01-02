@@ -46,12 +46,14 @@ async function run(c: Case, i: number): Promise<Result> {
     steps.push(step.value)
   }
   const total = performance.now() - begin
-  const marked = steps.flatMap((s) => (s.do === 'mark' ? on(s.region.noteId, s.region.pageId).filter((b) =>
-    b.box.y <= s.region.box.y && b.box.y + b.box.h >= s.region.box.y + s.region.box.h) : []))
+  // 그 자리에서만 답한 것은 긋는 대신 출처를 남긴다
+  const cited = (s: Step) => (s.do === 'mark' ? [s.region] : s.do === 'say' && !s.text ? s.refs ?? [] : [])
+  const marked = steps.flatMap((s) => (cited(s).flatMap((r) => on(r.noteId, r.pageId).filter((b) =>
+    b.box.y <= r.box.y && b.box.y + b.box.h >= r.box.y + r.box.h))))
   const gold = c.gold.map((paths) => paths.split('||').map((path) => lines(path)[0].id))
   const fine = new Set([...c.gold, ...(c.ok ?? [])].flatMap((paths) => paths.split('||').flatMap((path) => lines(path).map((b) => b.id))))
   const hit = gold.filter((any) => marked.some((b) => any.includes(b.id))).length
-  const noisy = steps.flatMap((s) => (s.do === 'mark' && s.region.noteId.startsWith('noise') ? [`${s.region.noteId}/${s.region.pageId}`] : []))
+  const noisy = steps.flatMap(cited).filter((r) => r.noteId.startsWith('noise')).map((r) => `${r.noteId}/${r.pageId}`)
   const wrong = [...marked.filter((b) => !fine.has(b.id)).map((b) => `${b.noteId}/${b.pageId} ${b.text}`), ...noisy]
   const outcome = step.value
   const ok = c.kind === 'missing' ? outcome.found !== 'yes' && !wrong.length : hit === gold.length && !wrong.length
@@ -66,7 +68,7 @@ await Promise.all(Array.from({ length: 6 }, async () => {
 
 const at = (values: number[], where: number) => Math.round(values.toSorted((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * where))] ?? 0)
 const detail = (s: Step) =>
-  s.do === 'say' ? `[${s.where}] ${s.text}` : s.do === 'write' ? `${s.text} (y=${s.region.box.y})` : s.do === 'go' ? `${s.noteId}/${s.pageId}`
+  s.do === 'say' ? `[${s.where}] ${s.text || `출처 ${s.refs?.map((r) => `${r.noteId}/${r.pageId} y=${r.box.y}`)}`}` : s.do === 'write' ? `${s.text} (y=${s.region.box.y})` : s.do === 'go' ? `${s.noteId}/${s.pageId}`
   : s.do === 'mark' ? `${s.region.noteId}/${s.region.pageId} ${s.style} x=${Math.round(s.region.box.x)} w=${Math.round(s.region.box.w)} y=${s.region.box.y}` : s.do === 'status' ? s.text : ''
 for (const r of results) {
   if (r.ok && !show) continue

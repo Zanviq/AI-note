@@ -40,9 +40,10 @@ const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
 
 const keyOf = (r: { noteId: string; pageId: string }) => `${r.noteId}/${r.pageId}`
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+const letters = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
 const textOf = (steps: Step[]) => steps.flatMap((s) => (s.do === 'say' || s.do === 'write' ? s.text : [])).join(' ')
 
-const pairs = (text: string) => { const t = text.replace(/[^\p{L}\p{N}]/gu, ''); return Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)) }
+const pairs = (text: string) => { const t = letters(text); return Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)) }
 /** 글자 대부분이 앞에서 한 말에 이미 나왔는가 */
 function repeats(text: string, said: string[]) {
   const before = new Set(said.flatMap(pairs)), now = pairs(text)
@@ -173,6 +174,8 @@ function createEngine(ctx: Ctx) {
     const word = ask.at && target.filter((b) => b.role !== 'question' && b.role !== 'solution').flatMap((b) => b.words ?? [])
       .find(({ box: b }) => ask.at!.x >= b.x && ask.at!.x <= b.x + b.w && ask.at!.y >= b.y - 10 && ask.at!.y <= b.y + b.h + 10)?.text
     const bare = !typed && !target.some((b) => b.role === 'question') && !/[?？]|뭐|뭘|무슨|무엇|읽어|썼|적혀/.test(picked)
+    /** 짚은 글과 글자가 똑같은 줄. 같은 말이 또 있을 뿐 그 말을 설명해 주지 않는다. */
+    const same = (b: Block) => (word ? [word] : [picked, ...target.map((t) => t.text)]).some((text) => letters(text) && letters(text) === letters(b.text))
     const before = talks(ctx, ask.followUpOf, 4).map((talk) => ({
       question: talk.ask.text || library.blocks(talk.ask.region.noteId, talk.ask.region.pageId).filter((b) => talk.ask.blockIds.includes(b.id)).map((b) => b.text).join(' '),
       answer: textOf(talk.steps).slice(0, 1200),
@@ -190,7 +193,7 @@ function createEngine(ctx: Ctx) {
     signal.throwIfAborted()
     const passages = new Map<string, Passage>()
     const take = (found: Passage[], limit: number) => {
-      for (const passage of found) if (passages.size < limit) passages.set(passage.blocks[0].id, passage)
+      for (const passage of found) if (passages.size < limit && !(bare && passage.blocks.every(same))) passages.set(passage.blocks[0].id, passage)
     }
     take(byMeaning, PASSAGES)
     take(byWords, PASSAGES)
@@ -220,8 +223,11 @@ function createEngine(ctx: Ctx) {
     let planned = false
     let open = keyOf(ask.region) // 지금 펼쳐 둔 쪽
     let marks = 0
+    let stay = false // 뜻만 알려 주면 되는 답. 쪽을 넘기거나 긋지 않고 출처만 남긴다
+    let source = ''
     let lacks = '' // 자료에 일부만 있을 때 알릴 말. 모델에게 맡기면 있고 없음이 뒤집힐 때가 있다
 
+    const here = () => outcome.intent === 'read' || outcome.intent === 'chat'
     const say = (text: string, refs?: Region[]): Step => { said.push(text); return { do: 'say', text, where, ...(refs && { refs }) } }
 
     let rated: ReturnType<typeof rate> = Promise.resolve(undefined)
@@ -259,24 +265,25 @@ function createEngine(ctx: Ctx) {
           planned = true
           outcome.intent = typeof line.intent === 'string' ? line.intent : 'answer'
           outcome.topic = typeof line.topic === 'string' ? line.topic.slice(0, 60) : ''
+          stay = outcome.intent === 'meaning' && !/왜|까닭|이유/.test(question)
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
           if (outcome.found === 'partial') {
             lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
           }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
-          // 적힌 글을 묻는 것이면 자료에 있고 없음을 따지지 않는다.
-          if (outcome.intent === 'read') { outcome.found = 'yes'; lacks = '' }
+          // 적힌 글을 묻거나 인사를 건넨 것이면 자료에 있고 없음을 따지지 않는다.
+          if (here()) { outcome.found = 'yes'; lacks = '' }
           if (outcome.found === 'no') yield say('내 자료에는 이 내용이 없어요.')
           if (line.intent || line.found) continue
         }
-        if (outcome.intent === 'read') {
-          // 그 글은 눈앞에 있으므로 짚거나 여백에 옮겨 쓰지 않는다.
+        if (here()) {
+          // 눈앞의 글이나 인사에 답하는 것이므로 짚거나 여백에 옮겨 쓰지 않는다.
           const text = clean(line.say)
-          if (text && !repeats(text, said)) yield say(text)
+          if (text && !repeats(text, said) && !(outcome.intent === 'chat' && said.length)) yield say(text)
         } else if (typeof line.show === 'string') {
           if (outcome.found === 'no') continue
           const spots = locate(view.lines.get(line.show.match(/L\d+/)?.[0] ?? ''), typeof line.quote === 'string' ? line.quote : '', lines)
-            .filter(({ block }) => word || !target.includes(block))
+            .filter(({ block }) => (word || !target.includes(block)) && (outcome.intent === 'find' || !same(block)))
           const scores = spots.length ? await within(1200, rated) : undefined
           const score = Math.max(...spots.map(({ block }) => scores?.[names.get(block)!]?.noul ?? 0.5))
           // 글자가 자료에 없거나 질문과 맞지 않는 줄이면 짚지 않고, 그곳을 가리키는 말도 하지 않는다.
@@ -286,14 +293,16 @@ function createEngine(ctx: Ctx) {
           }
           const at = spots[0].block
           const regions = spots.map(({ block, box }): Region => ({ noteId: block.noteId, pageId: block.pageId, box }))
-          if (keyOf(at) !== open) yield { do: 'go', ...regions[0] }
-          open = keyOf(at)
-          const text = marks || !lacks ? plain(line.say) : lacks
-          if (text && !repeats(text, said)) yield say(text, regions)
+          if (!stay && keyOf(at) !== open) yield { do: 'go', ...regions[0] }
+          if (!stay) open = keyOf(at)
+          const text = marks || stay || !lacks ? plain(line.say) : lacks
+          if (text && !repeats(text, said)) yield say(text, stay ? undefined : regions)
           const wanted = (STYLES.includes(line.style as string) ? line.style : 'underline') as MarkStyle
           // 구절은 학생이 중요한 곳에, 낱말은 용어에 쓰는 방식으로 긋는다.
           const style = (wanted === 'circle' ? styles.term : styles.important)?.style ?? wanted
-          for (const region of regions) yield { do: 'mark', region, style }
+          if (stay) yield { do: 'say', text: '', where, refs: regions }
+          else for (const region of regions) yield { do: 'mark', region, style }
+          source ||= at.text
           outcome.confidence = marks ? Math.min(outcome.confidence, score) : score
           marks++
         } else if (typeof line.add === 'string') {
@@ -311,11 +320,12 @@ function createEngine(ctx: Ctx) {
       take(more.search.length ? search(more.search, { near: noteId, limit: PASSAGES }) : [], limit)
     }
 
-    if (!marks && planned && outcome.intent !== 'read' && !(word && outcome.dropped.length) && outcome.found !== 'no') {
+    // 그 자리에서만 답할 때는 모델이 정말 쓴 근거만 출처로 남긴다.
+    if (!marks && planned && !here() && !stay && !(word && outcome.dropped.length) && outcome.found !== 'no') {
       // 근거를 짚지 않았거나 모두 걸러진 것. 가장 알맞다고 나온 줄이 뚜렷할 때만 대신 짚는다.
       // 낱말을 눌렀는데 걸러진 것이 있으면 비슷한 옆 줄을 짚기 쉬우므로 그만둔다.
       const scores = await within(1200, rated)
-      const [best] = [...names].filter(([block]) => !target.includes(block) && block.role !== 'question')
+      const [best] = [...names].filter(([block]) => !target.includes(block) && !same(block) && block.role !== 'question')
         .map(([block, name]) => ({ block, score: scores?.[name]?.noul ?? 0 })).sort((a, b) => b.score - a.score)
       if (best?.score >= 0.7) {
         const { noteId, pageId, box } = best.block
@@ -326,7 +336,13 @@ function createEngine(ctx: Ctx) {
         outcome.confidence = best.score
       } else if (outcome.found === 'yes') outcome.found = 'partial'
     }
-    if (word && !marks && outcome.intent !== 'read' && outcome.found === 'yes') outcome.found = 'partial'
+    if (word && !marks && !here() && outcome.found === 'yes') outcome.found = 'partial'
+    if (stay && outcome.found !== 'no') {
+      // 말풍선에서 끝나는 답이므로 여백에 쓰지 않는다. 말이 없었으면 쓰려던 글을 말한다.
+      const [first] = adds.splice(0)
+      if (!said.length && first) yield say(first.text)
+      if (lacks && marks && said.length) yield say('자료에는 일부만 나와 있어요.')
+    }
     if (lacks && !marks && said.length) yield say('자료에서 확실한 근거는 찾지 못했어요.')
     if (!said.length && outcome.intent === 'read') {
       // 모델이 말을 빼먹어도 읽은 글은 이미 있다.
@@ -334,7 +350,7 @@ function createEngine(ctx: Ctx) {
       const code = seen.charCodeAt(seen.length - 1) - 0xac00
       yield say(seen ? `'${seen}'${code >= 0 && code < 11172 && code % 28 === 0 ? '라고' : '이라고'} 적혀 있어요.` : '이 쪽에서 읽은 글이 없어요.')
     }
-    if (!said.length && marks) yield say('여기에 적혀 있어요.')
+    if (!said.length && marks) yield say(stay ? source : '여기에 적혀 있어요.')
     if (!said.length && !adds.length) {
       outcome.found = outcome.dropped.length ? 'no' : 'failed'
       yield say(outcome.dropped.length ? '자료에서 확실한 근거를 찾지 못했어요.' : '답을 만들지 못했어요. 다시 눌러 주세요.')

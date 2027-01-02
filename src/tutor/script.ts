@@ -21,7 +21,7 @@ function regionOf(v: any): Region | undefined {
 export function readStep(v: any): Step | undefined {
   const region = regionOf(v?.region)
   switch (v?.do) {
-    case 'say': return isText(v.text) ? {
+    case 'say': return isText(v.text) || (v.text === '' && v.refs?.length) ? {
       do: 'say', text: v.text, where: v.where === 'sidebar' ? 'sidebar' : 'bubble',
       ...(Array.isArray(v.refs) ? { refs: v.refs.slice(0, 20).map(regionOf).filter((r: Region | undefined) => r !== undefined) } : {}),
     } : undefined

@@ -618,6 +618,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       if (step.refs?.length && markedHere) await clock.until(readUntil)
       if (me !== turn) return
       for (const region of step.refs ?? []) talk!.sources.push({ region, name: nameOf(region) })
+      if (!step.text) return
       if (step.refs?.length) {
         spots = step.refs
         place = null

@@ -1,4 +1,5 @@
 @import '@fontsource-variable/wanted-sans';
+@import './motion.css';
 
 /* 먹과 노랑. 아래 줄의 값만 정하고 나머지는 섞어서 만든다. a 대표 색, b 강조 색, on a 위의 글자 */
 :root {
@@ -231,7 +232,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 /* ---- 설명 화면: 비서의 펜, 말풍선, 사이드바 ---- */
 .tutor-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .tutor-layer canvas { cursor: inherit; }
-.tutor-pen { position: absolute; left: 0; top: 0; width: 64px; height: 64px; filter: drop-shadow(0 2px 2px #0003); transform-origin: 3px 61px; transition: rotate .12s var(--ease), filter .12s; }
+.tutor-pen { position: absolute; left: 0; top: 0; width: 64px; height: 64px; filter: drop-shadow(0 2px 2px #0003); transform-origin: 3px 61px; }
 .tutor-pen svg { display: block; }
 .tutor-pen.up { rotate: -5deg; filter: drop-shadow(5px 9px 4px #0002); }
 .tutor-sum { position: absolute; left: 0; top: 0; width: max-content; line-height: 1.3; white-space: nowrap; }
@@ -244,7 +245,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   color: var(--ink);
 }
 .orb { flex: none; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: var(--b); box-shadow: 0 0 0 4px #ffdf3d2e, 0 0 12px 2px #ffdf3d66; }
-.bubble { position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(360px, calc(100% - 20px)); border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); word-break: keep-all; overflow-wrap: anywhere; transition: opacity .12s; }
+.bubble { position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(360px, calc(100% - 20px)); border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); word-break: keep-all; overflow-wrap: anywhere; }
 .bubble::before { content: ''; position: absolute; width: 14px; height: 14px; rotate: 45deg; background: var(--surface); }
 .bubble[data-side=below]::before { top: -6px; left: calc(var(--tail) - 8px); border-top-left-radius: 4px; }
 .bubble[data-side=above]::before { bottom: -6px; left: calc(var(--tail) - 8px); border-bottom-right-radius: 4px; }
@@ -265,7 +266,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .said code { font: inherit; color: var(--muted); }
 .said .katex { font-size: 1.08em; }
 .said .katex-display { margin: 4px 0; overflow: auto hidden; }
-.after { padding: 0 16px; }
+.after { display: flow-root; padding: 0 16px; }
 .bubble .think { padding-right: 30px; }
 .think { display: flex; align-items: center; gap: 9px; min-height: 44px; color: var(--muted); font-size: 14px; }
 .said:has(.part:not([hidden])) + .after .think { min-height: 24px; padding-bottom: 10px; }
@@ -325,20 +326,12 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   li:hover .star, .star:focus-visible { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .popup { animation: open .14s var(--ease); }
-  dialog[open] { animation: open .18s var(--ease); }
   @keyframes open { from { opacity: 0; scale: .96; } }
-  .part:not(.still) span[style] { animation: word .2s calc(var(--i) * 26ms) both; }
-  .held .part span[style] { animation-play-state: paused; }
   @keyframes word { from { opacity: 0; color: var(--b); } }
-  .think .orb { animation: orb 1.3s ease-in-out infinite; }
-  @keyframes orb { 50% { scale: .72; opacity: .7; } }
+  @keyframes orb { 50% { scale: .8; opacity: .55; } }
   .aura.on i + i { animation: aura 5s ease-in-out infinite alternate; }
   .aura.on i + i + i { animation-direction: alternate-reverse; }
   @keyframes aura { from { opacity: 0; } to { opacity: 1; } }
-  .book { animation: book .26s var(--ease); }
-  .book.away { translate: 100%; transition: translate .2s ease-in; }
-  @keyframes book { from { translate: 100%; } }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (max-width: 760px) {

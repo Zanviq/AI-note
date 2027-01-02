@@ -4,14 +4,15 @@ import { icon } from '../icons.ts'
 import { FONT, LINE_HEIGHT, PAGE_W, bounds, layout, type Box, type Item, type Page, type Point, type Spot, type Stroke, type TextBox } from '../ink.ts'
 import { esc } from '../ui.ts'
 import { fitScale, type View } from '../view.ts'
-import { openBook, type Book } from './book.ts'
+import { EASE, MOVE, calm, draw, flightTime, flightView, glide, leave } from '../motion.ts'
+import { BOOK_MS, openBook, type Book } from './book.ts'
 import { createClock, type Clock } from './clock.ts'
 import { scanPage, snapshot, toScreen, touching, type Desk } from './desk.ts'
 import { createFeed, type Feed } from './feed.ts'
 import { handMark, handMeasure, handWrite } from './hand.ts'
 import { createLayer, type Drawn, type Layer } from './layer.ts'
 import { TUTOR_INK, TUTOR_LIGHT, inkTime, markStrokes } from './marks.ts'
-import { CLEAR, between, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
+import { CLEAR, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
 import { hasTex, needTex, rich, tex } from './rich.ts'
 import { freeSpot, inkIn, isDark, whole, type Scan } from './scan.ts'
 import { lookingTime, readingTime, writingTime } from './script.ts'
@@ -20,8 +21,14 @@ import { lookingTime, readingTime, writingTime } from './script.ts'
 const BUBBLE_MAX = 220
 /** 답이 이만큼 안 오면 무엇을 하는 중인지 말한다. */
 const SLOW_MS = 6000
-/** 글씨의 획과 획 사이에 드는 시간. 획의 시간과 같은 잣대(ms)다. */
-const HOP = 45
+/** 글씨의 획과 획 사이에 드는 시간. 획의 시간과 같은 잣대(ms)다. 낱말을 띄우거나 줄을 바꿀 때는 더 쉰다. */
+const hopTime = (a: Spot, b: Spot) => 40 + Math.min(260, Math.hypot(b.x - a.x, b.y - a.y) * 1.6)
+/** 화면이 멎은 뒤 펜이 움직이기 전에, 어디인지 알아볼 틈 */
+const ARRIVE_MS = 160
+/** 질문한 곳으로 돌아와 다음 일을 하기 전에 쉬는 틈 */
+const HOME_MS = 450
+/** 이만큼(화면 높이의 비율) 넘게 옮기면 말풍선을 거뒀다가 도착해서 다시 보인다. */
+const LONG = 0.4
 
 type Part = { text: string; stop: number }
 type Source = { region: Region; style?: MarkStyle; name: string }
@@ -38,7 +45,6 @@ type Talk = {
 }
 type Ways = (ask: Ask, signal: AbortSignal) => AsyncIterable<AskEvent>
 
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const narrow = () => matchMedia('(max-width: 760px)').matches
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
@@ -56,7 +62,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   let book: Book | null = null
   const books = new Map<string, Promise<Book | null>>()
 
-  let away = false, flying = false, grabbed = false, flight = 0
+  let away = false, flying = false, hushed = false, grabbed = false, flight = 0
   /** 답을 기다리는 동안 학생이 쓰거나 화면을 옮겼다. 그러면 묻지 않고 화면을 가져가지 않는다. */
   let handsOn = false
   let seen: { view: View; w: number; h: number } | null = null
@@ -205,26 +211,42 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     }
     flying = true
     glow()
-    const ms = Math.max(280, Math.min(750, 280 + far * 0.22))
+    const size = d.size(), last = d.note.pages.at(-1)!, end = d.top(last.id)! + last.h
+    const ms = flightTime(from, to, size)
+    hidePen() // 종이를 넘기는 동안 펜은 손에 들려 있다
+    if (far > size.h * LONG) hush(true)
+    const land = () => {
+      flying = false
+      glow()
+      hush(false)
+    }
     return new Promise((done) => {
-      let start = 0
+      let before = 0, time = 0
       const step = (now: number) => {
-        start ||= now
+        time += before ? Math.min(40, now - before) : 0 // 잠깐 버벅여도 건너뛰지 않는다
+        before = now
         if (mine !== flight) return done(false) // 더 나중에 시작한 이동이 화면을 가져갔다
         if (grabbed || me !== turn || d.busy()) {
-          flying = false
-          glow()
+          land()
           return done(false)
         }
-        const k = Math.min(1, (now - start) / ms)
-        set(between(from, to, k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2))
+        const k = Math.min(1, time / ms)
+        set(k < 1 ? flightView(from, to, k, size, end) : to)
         if (k < 1) return requestAnimationFrame(step)
-        flying = false
-        glow()
+        land()
         done(true)
       }
       requestAnimationFrame(step)
     })
+  }
+
+  /** 멀리 가는 동안 말풍선을 거둔다. 도착하면 그곳의 글 옆에 다시 나타난다. */
+  function hush(on: boolean) {
+    if (hushed === on) return
+    if (on) fadeBubble()
+    hushed = on
+    if (!on) place = null
+    look()
   }
 
   /** 학생이 종이를 만졌다. 펜과 화면은 언제나 학생이 먼저다. */
@@ -302,9 +324,16 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     focus = null
     spots = []
     place = null
+    hidePen()
+    fadeBubble()
+    const me = turn, shut = !!book && !calm()
+    hushed = shut
     closeBook()
     look()
-    if (wasAway) await fly(desk, homeView(desk, talk.home))
+    if (shut) await sleep(BOOK_MS * 0.7) // 펼친 노트가 거의 덮인 뒤에 움직인다
+    if (!desk || !talk) return
+    hushed = false
+    if (wasAway && (me === turn || !away)) await fly(desk, homeView(desk, talk.home))
     look()
   }
 
@@ -349,8 +378,11 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       } else closeBook()
       place = null
       focus = region
+      const opened = other && stage !== on
       mount(on)
       look()
+      if (opened) await clock.tween(calm() ? 0 : BOOK_MS) // 다 펼쳐진 뒤에 짚는다
+      if (me !== turn) return null
       for (let to = target(); to; to = target()) {
         if (await fly(on, to)) break
         if (me !== turn) return null
@@ -359,6 +391,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
         if (me !== turn) return null
         if (clock.rushing) return visit(region, me)
       }
+      await clock.tween(calm() ? 0 : ARRIVE_MS)
+      if (me !== turn) return null
     }
     // PDF 쪽이 그려지기 전에 밑줄부터 그으면 빈 종이에 긋는 것처럼 보인다.
     for (let waited = 0; page.pdf !== undefined && !on.picture(page) && waited < 2500 && !clock.rushing && me === turn; waited += 50) await sleep(50)
@@ -378,10 +412,11 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const size = d.size(), view = d.view(), now = layer.tip
     const from = now?.pageId === pageId ? now.spot : { x: to.x + (Math.min(size.w, 260) / view.s), y: to.y + 190 / view.s }
     const hop = Math.hypot(to.x - from.x, to.y - from.y)
-    await clock.tween(Math.min(300, 60 + hop * 0.5), (k) => {
-      const e = 1 - (1 - k) ** 3
-      layer?.pen({ pageId, up: k < 1, spot: { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e - Math.sin(k * Math.PI) * Math.min(30, hop * 0.15) } })
+    await clock.tween(now ? Math.min(520, 110 + hop * view.s * 0.8) : 460, (k) => {
+      const e = glide(k)
+      layer?.pen({ pageId, up: k < 1, spot: { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e - Math.sin(k * Math.PI) * Math.min(26, hop * 0.15) } })
     })
+    await clock.tween(50) // 펜촉을 종이에 댄다
   }
 
   /** 획을 처음부터 k만큼 그은 모양 */
@@ -400,7 +435,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       const [x, y] = stroke.points[0]
       await movePen(page.id, { x, y }, on)
       await clock.tween(calm() ? 0 : (ms * Math.max(20, stroke.points.at(-1)![3])) / total, (k) => {
-        const item = partOf(stroke, k), tip = item.points.at(-1)!
+        const item = partOf(stroke, draw(k)), tip = item.points.at(-1)!
         live = k < 1 ? { ...base, item, shown: k } : null
         if (k === 1) talk?.drawn.push({ ...base, item: stroke })
         if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up: false, spot: { x: tip[0], y: tip[1] } })
@@ -413,20 +448,33 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   /** 글씨처럼 짧은 획이 많은 것. 획마다 따로 움직이면 몇 배로 늘어지므로 전체를 한 번에 재생하고, 한 프레임에 여러 획을 넘길 수 있다. */
   async function scribble(on: Desk, page: Page, strokes: Stroke[], ms: number, dark: boolean) {
     const base = { noteId: on.note.id, pageId: page.id, dark }
-    const ends: number[] = []
-    const lengths = strokes.map((s) => Math.max(20, s.points.at(-1)![3]))
-    for (const length of lengths) ends.push((ends.at(-1) ?? 0) + length + HOP)
-    const [x, y] = strokes[0].points[0]
-    await movePen(page.id, { x, y }, on)
+    const spotAt = (p: Point): Spot => ({ x: p[0], y: p[1] })
+    // starts[i]는 i번째 획을 긋기 시작하는 때, ends[i]는 다 긋는 때
+    const starts: number[] = [], ends: number[] = []
+    strokes.forEach((s, i) => {
+      starts.push(i ? ends[i - 1] + hopTime(spotAt(strokes[i - 1].points.at(-1)!), spotAt(s.points[0])) : 0)
+      ends.push(starts[i] + Math.max(20, s.points.at(-1)![3]))
+    })
+    await movePen(page.id, spotAt(strokes[0].points[0]), on)
     let n = 0
     await clock.tween(calm() ? 0 : ms, (k) => {
       const now = k * ends.at(-1)!
       while (n < strokes.length && (k === 1 || now >= ends[n])) talk?.drawn.push({ ...base, item: strokes[n++] })
       live = null
       if (n < strokes.length) {
-        const part = (now - (ends[n - 1] ?? 0)) / lengths[n], item = partOf(strokes[n], Math.min(1, part)), tip = item.points.at(-1)!
-        live = { ...base, item, shown: Math.min(1, part) }
-        if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up: part >= 1, spot: { x: tip[0], y: tip[1] } })
+        let tip: Spot, up = false
+        if (now >= starts[n]) {
+          const part = (now - starts[n]) / (ends[n] - starts[n]), item = partOf(strokes[n], part)
+          live = { ...base, item, shown: part }
+          tip = spotAt(item.points.at(-1)!)
+        } else {
+          // 다음 획으로 건너가는 중. 펜을 살짝 들어 옮긴다.
+          const a = spotAt(strokes[n - 1].points.at(-1)!), b = spotAt(strokes[n].points[0])
+          const p = (now - ends[n - 1]) / (starts[n] - ends[n - 1]), e = glide(p), far = Math.hypot(b.x - a.x, b.y - a.y)
+          up = far > 80 // 짧게 건널 때까지 기울이면 펜이 떨려 보인다
+          tip = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e - Math.sin(p * Math.PI) * Math.min(10, far * 0.2) }
+        }
+        if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up, spot: tip })
       }
       paint()
     })
@@ -443,7 +491,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
 
   async function mark(region: Region, style: MarkStyle, me: number) {
     talk!.sources.push({ region, style, name: '' })
-    await clock.until(saidAt + 150)
+    await clock.until(saidAt + 350)
     const at = await visit(region, me)
     if (!at || me !== turn) return
     const { on, page } = at
@@ -463,7 +511,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   }
 
   async function write(step: Extract<Step, { do: 'write' }>, me: number) {
-    await clock.until(saidAt + 150)
+    await clock.until(saidAt + 350)
     const at = await visit(step.region, me)
     if (!at || me !== turn) return say(step.text)
     const { on, page } = at
@@ -493,22 +541,24 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (strokes) return scribble(on, page, strokes, writingTime(step.text), dark).then(wrote)
     const item = { ...text, ...fit.box, w: fit.box.w + 2, size: fit.size, color: dark ? TUTOR_LIGHT : TUTOR_INK }
     const base = { noteId: on.note.id, pageId: page.id, dark, tex: sum }
-    const { lines } = layout(item), length = [...item.text].length
+    const { lines } = layout(item), length = [...item.text].length, row = item.size * LINE_HEIGHT
+    const widths = lines.map((l) => widthOf(l, item.size)), all = widths.reduce((n, w) => n + w, 0)
     const final: Drawn = { ...base, item }
     await movePen(page.id, { x: item.x, y: item.y + item.size }, on)
     if (sum) talk!.drawn.push(final)
-    await clock.tween(calm() ? 0 : Math.max(350, Math.min(3500, length * 38)), (k) => {
+    await clock.tween(calm() ? 0 : Math.max(700, Math.min(4200, length * 62)), (k) => {
       if (sum) {
         final.shown = k
         layer?.pen({ pageId: page.id, up: false, spot: { x: item.x + fit.box.w * k, y: item.y + fit.box.h * 0.8 } })
         return paint()
       }
-      let left = Math.ceil(k * lines.reduce((n, l) => n + l.length, 0)), row = 0
-      while (row < lines.length - 1 && left > lines[row].length) left -= lines[row++].length
-      const shown = [...lines.slice(0, row), lines[row].slice(0, left)]
-      live = k < 1 ? { ...base, item: { ...item, text: shown.join('\n') }, shown: k } : null
+      let w = k * all, at = 0
+      while (at < widths.length - 1 && w > widths[at]) w -= widths[at++]
+      live = k < 1 ? { ...base, item, shown: k, cut: { row: at, w } } : null
       if (k === 1) talk?.drawn.push(final)
-      if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up: false, spot: { x: item.x + widthOf(lines[row].slice(0, left), item.size), y: item.y + (row + 0.8) * item.size * LINE_HEIGHT } })
+      // 글자를 쓰는 손처럼 펜촉이 줄 안에서 오르내린다.
+      const sway = Math.sin((w / item.size) * Math.PI * 2.4) * item.size * 0.22
+      if (!calm() && !clock.rushing) layer?.pen({ pageId: page.id, up: false, spot: { x: item.x + w, y: item.y + (at + 0.58) * row + sway } })
       paint()
     })
     restPen()
@@ -550,8 +600,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     look()
   }
 
-  /** 앞 글을 읽고 표시를 볼 시간을 준다. 떠나기 전 첫 마디는 가면서 읽어도 된다. */
-  const settle = () => clock.until(markedHere || away ? Math.max(readUntil, lookUntil) : Math.min(readUntil, saidAt + 650))
+  /** 앞 글을 읽고 표시를 볼 시간을 준다. 떠나기 전 첫 마디는 돌아와서 다시 보이므로 훑을 만큼만 기다린다. */
+  const settle = () => clock.until(markedHere || away ? Math.max(readUntil, lookUntil) : Math.min(readUntil, saidAt + 1700))
 
   // ---- 재생 ----
   /** 어디를 볼지 없이 쪽만 적힌 이동이면, 곧이어 올 표시가 있는 곳으로 바로 간다. */
@@ -579,7 +629,13 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (step.do === 'write') return write(step, me)
     await settle()
     if (me !== turn) return
-    if (step.do === 'back') return away && !clock.rushing ? goHome() : undefined
+    if (step.do === 'back') {
+      if (!away || clock.rushing) return
+      await goHome()
+      if (me === turn) await clock.tween(calm() ? 0 : HOME_MS)
+      return
+    }
+    fadeBubble()
     stop = talk!.parts.length + 1 // 이 뒤로 하는 말은 그곳에서 하는 말이다
     markedHere = false
     readUntil = lookUntil = 0
@@ -594,7 +650,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     Object.assign(now, { state: 'playing', parts: [], drawn: now.kept ? now.drawn : [], sources: [], message: '', toured: false, halted: false })
     stop = 0
     focus = live = null
-    away = handsOn = markedHere = false
+    away = handsOn = markedHere = hushed = false
     readUntil = saidAt = lookUntil = 0
     spots = []
     place = dragged = null
@@ -665,6 +721,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
         node.dataset.part = String(i)
         node.dataset.tex = String(hasTex(part.text))
         node.innerHTML = rich(part.text).html
+        // 긴 글은 더 촘촘히 나타나게 해서 읽는 사람을 기다리게 하지 않는다.
+        node.style.setProperty('--gap', `${Math.min(46, 1500 / node.querySelectorAll('[style^="--i"]').length)}ms`)
         if (clock.rushing || calm() || talk!.state !== 'playing') node.classList.add('still')
         said.append(node)
       } else if (node.dataset.tex === 'true' && node.querySelector('code')) node.innerHTML = rich(part.text).html // 수식 글꼴이 늦게 왔다
@@ -709,8 +767,10 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
 
   function drawTour() {
     const paused = clock.paused && talk!.state === 'playing'
-    tour.hidden = !(away || paused)
-    if (tour.hidden) return
+    const on = away || paused
+    if (!on && !tour.hidden && tour.isConnected) leave(tour, { opacity: 0, transform: 'translateY(14px)' }, 240)
+    tour.hidden = !on
+    if (!on) return
     const key = `${talk!.state}${paused}${focus?.pageId}${away}`
     if (tour.dataset.key === key) return
     tour.dataset.key = key
@@ -728,28 +788,71 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   function look() {
     if (!talk || !desk || !stage) return
     const sidebar = talk.where === 'sidebar'
+    // 글이 늘거나 자리가 바뀌기 전의 모습. 여기서부터 이어서 움직인다.
+    const before = shownBubble()
+    if (sidebar && !bubble.hidden) fadeBubble()
     if (sidebar && !side.isConnected) {
       for (const other of desk.el.parentElement!.querySelectorAll<HTMLElement>('.panel')) other.hidden = true
       desk.el.after(side)
+      side.classList.toggle('still', stay)
+      stay = false
       clip()
       side.querySelector('.earlier')!.innerHTML = talk.earlier.map((t) => `${asked(t)}<div class="said">${rich(t.parts.map((p) => p.text).join('\n')).html}</div>`).join('')
       side.querySelector('.asked')!.innerHTML = asked(talk)
     }
-    if (!sidebar) side.remove()
+    if (!sidebar && side.isConnected) dropSide()
     bubble.hidden = sidebar
     const box = sidebar ? side : bubble
     drawSaid(box, sidebar || !away)
     drawAfter(box)
     if (sidebar) drawComposer()
-    bubble.classList.toggle('mute', !bubble.querySelector('.part:not([hidden]), .after > *'))
+    bubble.classList.toggle('mute', hushed || !bubble.querySelector('.part:not([hidden]), .after > *'))
     const turned = chat.dataset.state !== talk.state // 다 끝나 근거와 단추가 생길 때도 끝까지 내린다
     chat.dataset.state = talk.state
     if (sidebar && (turned || talk.state === 'playing')) chat.scrollTo({ top: chat.scrollHeight, behavior: calm() ? 'auto' : 'smooth' })
     box.classList.toggle('held', clock.paused)
     drawTour()
     glow()
-    placeIt()
+    placeIt(before)
     paint()
+  }
+
+  /** 지금 눈에 보이는 말풍선의 자리. 안 보이면 null */
+  function shownBubble(): Box | null {
+    const host = stage?.el
+    if (!host || !bubble.isConnected || bubble.hidden || bubble.style.visibility || bubble.classList.contains('mute') || !bubble.style.translate) return null
+    const r = bubble.getBoundingClientRect(), h = host.getBoundingClientRect()
+    return { x: r.x - h.x, y: r.y - h.y, w: r.width, h: r.height }
+  }
+  /** 말풍선을 지금 모습 그대로 흐려지게 하고, 진짜는 숨겨 다음 자리에서 새로 나타나게 한다. */
+  function fadeBubble() {
+    if (!shownBubble()) return
+    leave(bubble, { opacity: 0, transform: 'scale(.97)' })
+    for (const part of bubble.querySelectorAll('.part')) part.classList.add('still') // 다시 보일 때는 이미 읽은 글이다
+    bubble.classList.add('mute')
+  }
+  let moving: Animation | undefined
+  /** 처음 보일 때는 꼬리에서 자라나고, 보이던 것이 바뀌면 그 모습에서 이어진다. */
+  function animateBubble(from: Box | null, to: Box) {
+    if (from && Math.hypot(from.x - to.x, from.y - to.y) < 1 && Math.abs(from.h - to.h) < 1) return
+    moving?.cancel()
+    if (calm() || dragged) return
+    const near = from && Math.hypot(from.x - to.x, from.y - to.y) < 260
+    if (from && !near) leave(bubble, { opacity: 0 })
+    moving = near
+      ? bubble.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)`, height: `${from.h}px` }, { transform: 'none', height: `${to.h}px` }], { duration: 340, easing: MOVE })
+      : bubble.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: EASE })
+    // 늘어나는 동안 단추가 말풍선 밖에 먼저 보이지 않게 한다.
+    if (near && to.h > from.h + 1) bubble.querySelector('.after')!.animate([{ opacity: 0 }, { opacity: 0, offset: 0.45 }, { opacity: 1 }], 380)
+  }
+  /** 커지는 중이어도 다 커졌을 때의 크기를 준다. */
+  const bubbleSize = () => ({ w: bubble.offsetWidth, h: bubble.querySelector<HTMLElement>('.said')!.offsetHeight + bubble.querySelector<HTMLElement>('.after')!.offsetHeight + bubble.offsetHeight - bubble.clientHeight })
+
+  /** 이어 물어서 다시 그리는 것이면 사이드바가 새로 밀려 들어오지 않게 한다. */
+  let stay = false
+  function dropSide() {
+    leave(side, { transform: narrow() ? 'translateY(104%)' : 'translateX(calc(100% + 12px))' }, 340)
+    side.remove()
   }
 
   const asked = (t: Talk) => (t.question ? `<p class="ask">${esc(t.question)}</p>` : t.clip ? `<p class="ask clip"><img src="${t.clip}" alt="누른 글"></p>` : '')
@@ -778,11 +881,11 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   }
 
   /** 말풍선을 짚는 글 옆에 둔다. 화면이 움직이면 종이에 붙은 것처럼 따라간다. */
-  function placeIt() {
+  function placeIt(before = shownBubble()) {
     if (!talk || !stage || bubble.hidden) return
     const target = away && focus?.noteId === stage.note.id ? wholeFocus(stage, focus) : talk.ask.region
     if (target.noteId !== stage.note.id || stage.top(target.pageId) === undefined) return void (bubble.style.visibility = 'hidden')
-    const at = onScreen(stage, target), size = { w: bubble.offsetWidth, h: bubble.offsetHeight }, all = stage.size()
+    const at = onScreen(stage, target), size = bubbleSize(), all = stage.size()
     // 글이 화면 밖이면 함께 나간다.
     bubble.style.visibility = at.x > all.w || at.y > all.h || at.x + at.w < 0 || at.y + at.h < 60 ? 'hidden' : ''
     const area = areaOf(stage)
@@ -811,13 +914,17 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       // 말이 늘어 커진 말풍선이 글을 덮게 됐으면 자리를 다시 찾는다.
       return inside && (now === placedSize || hides({ ...kept, ...size }) <= CLEAR)
     })()
+    const fresh = !fits || now !== placedSize || !before
     if (!fits) place = placeBubble(area, at, size, hides, talk.pen)
     placedSize = now
     const spot = place!.side === 'over' ? place! : into(area, spotOf(place!), size)
     bubble.dataset.side = place!.far ? 'over' : place!.side
     bubble.style.setProperty('--tail', `${Math.max(22, Math.min(size.w - 22, at.x + Math.min(at.w / 2, 120) - spot.x))}px`)
     bubble.style.setProperty('--tail-y', `${Math.max(22, Math.min(size.h - 22, at.y + at.h / 2 - spot.y))}px`)
-    bubble.style.translate = `${Math.round(spot.x)}px ${Math.round(spot.y)}px`
+    const end = { x: Math.round(spot.x), y: Math.round(spot.y), ...size }
+    bubble.style.translate = `${end.x}px ${end.y}px`
+    bubble.style.transformOrigin = `var(--tail) ${place!.side === 'above' ? 100 : 0}%`
+    if (fresh && !bubble.classList.contains('mute') && !bubble.style.visibility) animateBubble(before, end)
   }
 
   function onFrame() {
@@ -913,7 +1020,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       books.delete(id)
       job.then((b) => b?.close())
     }
-    away = flying = false
+    away = flying = hushed = false
     flight++
     cover = null
     glow()
@@ -921,6 +1028,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
 
   function close() {
     if (!talk) return
+    fadeBubble()
+    if (!tour.hidden && tour.isConnected) leave(tour, { opacity: 0, transform: 'translateY(14px)' }, 240)
     end()
     talk = null
     stage = null
@@ -928,7 +1037,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     layer?.close()
     layer = null
     bubble.remove()
-    side.remove()
+    if (side.isConnected) dropSide()
     tour.remove()
     changed(false)
   }
@@ -938,15 +1047,17 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     clip()
     const before = ask.followUpOf && talk?.ask.id === ask.followUpOf ? talk : null
     const where = before?.where ?? 'bubble'
+    fadeBubble()
     if (talk) end()
-    if (!before) side.remove()
+    if (!before && side.isConnected) dropSide()
     const cancel = new AbortController()
     talk = {
       ask, question, where, cancel, pen, parts: [], drawn: [], sources: [], home: homeOf(desk), earlier: before ? [...before.earlier, before] : [],
       state: 'playing', message: '', status: '', toured: false, kept: false, halted: false, feed: null!,
     }
     talk.feed = createFeed(source(ask, cancel.signal), { step: prepare, end: () => look() })
-    if (before && side.isConnected) side.remove() // 앞 질문을 접어 다시 그린다
+    stay = !!before && side.isConnected
+    if (stay) side.remove() // 앞 질문을 접어 다시 그린다
     mount(desk)
     play().catch((error) => {
       console.error(error)
@@ -986,7 +1097,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
         if (away && talk) next.setView(homeView(next, talk.home)) // 다시 열면 짚던 곳이 아니라 질문한 곳이 보인다
         live = null
         closeBook()
-        away = flying = false
+        away = flying = hushed = false
         flight++
         glow()
         stop = 0

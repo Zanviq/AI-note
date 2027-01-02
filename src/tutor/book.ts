@@ -5,6 +5,8 @@ import { esc } from '../ui.ts'
 import { HEAD, clampView, fitScale, zoomAt, type View } from '../view.ts'
 import type { Desk } from './desk.ts'
 
+/** 덮는 데 드는 시간. motion.css의 .book.away와 같다. */
+export const BOOK_MS = 360
 export type Book = Desk & { show(): void; close(): void }
 
 /**
@@ -140,7 +142,7 @@ export async function openBook(host: HTMLElement, noteId: string): Promise<Book 
       const shown = el.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches
       if (!shown) return el.remove()
       el.classList.add('away')
-      setTimeout(() => el.remove(), 220)
+      setTimeout(() => el.remove(), BOOK_MS)
     },
   }
 }

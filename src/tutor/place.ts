@@ -69,10 +69,3 @@ export function revealView(view: View, size: Size, area: Box, box: Box): View | 
   const x = minX > maxX ? area.x + (area.w - w) / 2 - box.x * s : Math.max(minX, Math.min(maxX, keepX))
   return { s, x, y: area.y + Math.max(m, (area.h - h) * 0.38) - box.y * s }
 }
-
-/** 두 화면 사이. 확대가 섞여도 한 점을 향해 곧게 움직이게 한다. */
-export function between(a: View, b: View, k: number): View {
-  const s = a.s * (b.s / a.s) ** k
-  const p = Math.abs(b.s - a.s) > 1e-6 ? (s - a.s) / (b.s - a.s) : k
-  return { s, x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p }
-}

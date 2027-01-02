@@ -45,7 +45,7 @@ export function rich(text: string, from = 0) {
     const bullet = /^\s*[-•]\s+/.exec(line)
     if (!!bullet !== list) html += list ? '</ul>' : '<ul>'
     list = !!bullet
-    html += bullet ? `<li>${words(line.slice(bullet[0].length))}</li>` : `<p>${words(line.trim())}</p>`
+    html += bullet ? `<li style="--i:${i}">${words(line.slice(bullet[0].length))}</li>` : `<p>${words(line.trim())}</p>`
   }
   return { html: html + (list ? '</ul>' : ''), next: i }
 }

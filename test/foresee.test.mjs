@@ -65,8 +65,8 @@ async function start(t, pages, gemini) {
 function stored(app, b, { steps = [{ do: 'say', text: '답', where: 'bubble' }], found = 'yes', confidence = 0.9, why = 'question', cited = [], reads = [], tell = 1, ask = askOf(b), box } = {}) {
   const mark = (x) => [x.noteId, x.pageId, x.text.replace(/\s/g, ''), x.box]
   const { n, size } = app.ctx.db.prepare('SELECT count(*) AS n, total(length(text)) AS size FROM blocks').get()
-  app.ctx.db.prepare(`INSERT INTO foresee_answers (id, noteId, pageId, why, source, score, tell, about, box, ask, steps, outcome, basis, at)
-    VALUES (?, 'n1', ?, ?, ?, 0.9, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`r${serial++}`, b.pageId, why, b.source, tell, b.text, JSON.stringify(box ?? b.box), JSON.stringify(ask),
+  app.ctx.db.prepare(`INSERT INTO foresee_answers (id, noteId, pageId, why, role, score, tell, about, box, ask, steps, outcome, basis, at)
+    VALUES (?, 'n1', ?, ?, ?, 0.9, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`r${serial++}`, b.pageId, why, b.role, tell, b.text, JSON.stringify(box ?? b.box), JSON.stringify(ask),
     JSON.stringify(steps), JSON.stringify({ found, confidence, reads }),
     JSON.stringify({ question: [mark(b)], cited: cited.map(mark), pages: [], corpus: `${n}/${size}`, at: Date.now(), writes: steps.filter((s) => s.do === 'write').map((s) => s.region) }), Date.now())
 }

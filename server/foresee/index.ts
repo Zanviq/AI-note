@@ -29,7 +29,7 @@ const AWAY_MS = 60_000 // 화면이 이만큼 소식이 없었으면 새로 본 
 const TABLES = `
   CREATE TABLE IF NOT EXISTS foresee_answers (
     id TEXT PRIMARY KEY, noteId TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE, pageId TEXT NOT NULL,
-    why TEXT NOT NULL, source TEXT NOT NULL, score REAL NOT NULL, tell INTEGER NOT NULL, about TEXT NOT NULL,
+    why TEXT NOT NULL, role TEXT NOT NULL, score REAL NOT NULL, tell INTEGER NOT NULL, about TEXT NOT NULL,
     box TEXT NOT NULL, ask TEXT NOT NULL, steps TEXT NOT NULL, outcome TEXT NOT NULL, basis TEXT NOT NULL,
     visits INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, usedAt INTEGER
   );
@@ -43,7 +43,7 @@ type Mark = [noteId: string, pageId: string, text: string, box: Box]
 /** 답을 만들 때 본 것. 이것이 바뀌면 답을 버린다 */
 type Basis = { question: Mark[]; cited: Mark[]; writes: Region[]; pages: [noteId: string, pageId: string, texts: string[]][]; corpus: string; at: number }
 type Row = {
-  id: string; noteId: string; pageId: string; why: Why; source: Block['source']; score: number; tell: number; about: string; box: string
+  id: string; noteId: string; pageId: string; why: Why; role: Block['role']; score: number; tell: number; about: string; box: string
   ask: string; steps: string; outcome: string; basis: string; visits: number; at: number; usedAt: number | null
 }
 /** 지금 만들고 있는 답. 학생이 그사이 누르면 이어받는다 */
@@ -138,15 +138,15 @@ function sweep(ctx: Ctx, noteId: string) {
 }
 
 /** 준비한 것이 학생이 누른 것과 같은 질문인지. 인식을 다시 하면 블록 아이디가 바뀌므로 자리로도 견준다. */
-function matches(mine: { ask: Ask; why: Why; source: Block['source'] }, ask: Ask) {
+function matches(mine: { ask: Ask; why: Why; role: Block['role'] }, ask: Ask) {
   if (ask.followUpOf || ask.text || (ask.mode ?? 'answer') !== 'answer' || !samePage(mine.ask.region, ask.region)) return false
   const { box } = mine.ask.region
   if (mine.why === 'term') return !!ask.at && overlap(box, { x: ask.at.x - 4, y: ask.at.y - 4, w: 8, h: 8 }) > 0
-  // 교재의 긴 줄에서는 어느 낱말을 눌렀는지가 질문이다. 줄 전체를 설명한 답으로 대신하지 않는다.
-  if (ask.at && mine.source === 'pdf' && (mine.why === 'hard' || mine.why === 'marked')) return false
+  // 답변 엔진은 질문과 풀이가 아닌 줄에서는 눌린 낱말을 묻는 것으로 본다. 줄 전체를 설명한 답으로 대신하지 않는다.
+  if (ask.at && mine.role !== 'question' && mine.role !== 'solution' && (mine.why === 'hard' || mine.why === 'marked')) return false
   return ask.blockIds.includes(mine.ask.blockIds[0]) || alike(box, ask.region.box)
 }
-const rowMatches = (row: Row, ask: Ask) => matches({ ask: JSON.parse(row.ask), why: row.why, source: row.source }, ask)
+const rowMatches = (row: Row, ask: Ask) => matches({ ask: JSON.parse(row.ask), why: row.why, role: row.role }, ask)
 
 // ---- 고르기 ----
 /** 종류마다 준비한 것이 실제로 쓰인 비율로 점수를 고친다. 기록이 적을 때는 1에 가깝다. */
@@ -214,7 +214,7 @@ async function plan({ noteId, pageId }: { noteId: string; pageId: string }, ctx:
   let added = 0
   for (const guess of guesses) {
     const name = [noteId, pageId, squash(guess.block.text), guess.term ?? ''].join('|')
-    const mine = { ask: guess.ask, why: guess.why, source: guess.block.source }
+    const mine = { ask: guess.ask, why: guess.why, role: guess.block.role }
     if (added >= room || guess.score * close < WORTH || waiting.get(name)) continue // 네 번 실패한 것도 작업에 남아 있어 다시 넣지 않는다
     if (have.some((row) => row.why === guess.why && rowMatches(row, guess.ask)) || asked.some((ask) => ask.blockIds.includes(guess.block.id) && matches(mine, ask))) continue
     ctx.jobs.add('foresee.answer', name, guess, { noteId, priority: close === 1 ? guess.score : guess.score - 1 })
@@ -255,8 +255,8 @@ async function prepare(guess: Guess, ctx: Ctx, signal: AbortSignal) {
     if (!steps.length || outcome.found === 'failed') return
     if (!pagesOf(ctx, noteId).includes(pageId)) return
     for (const row of rowsOf(ctx, noteId, pageId)) if (row.why === guess.why && rowMatches(row, guess.ask)) drop(ctx, row.id)
-    ctx.db.prepare(`INSERT INTO foresee_answers (id, noteId, pageId, why, source, score, tell, about, box, ask, steps, outcome, basis, at, usedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(guess.ask.id, noteId, pageId, guess.why, block.source, guess.score, Number(guess.tell),
+    ctx.db.prepare(`INSERT INTO foresee_answers (id, noteId, pageId, why, role, score, tell, about, box, ask, steps, outcome, basis, at, usedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(guess.ask.id, noteId, pageId, guess.why, block.role, guess.score, Number(guess.tell),
       (guess.term ?? block.text).slice(0, 60), JSON.stringify(block.box), JSON.stringify(guess.ask), JSON.stringify(steps), JSON.stringify(outcome),
       JSON.stringify(basisOf(ctx, guess, page, corpus, at, steps, outcome)), at, run.used ? Date.now() : null)
     log(ctx, 'ready', guess.why)
@@ -308,7 +308,7 @@ function find(ctx: Ctx, ask: Ask): Step[] | AsyncIterable<Step> | undefined {
   if (row) drop(ctx, row.id)
   for (const run of stateOf(ctx).runs) {
     const { guess } = run
-    if (!matches({ ask: guess.ask, why: guess.why, source: guess.block.source }, ask)) continue
+    if (!matches({ ask: guess.ask, why: guess.why, role: guess.block.role }, ask)) continue
     if (!readBlocks(ctx.db, { noteId, pageId }).some((b) => squash(b.text) === run.text && near(b.box, guess.block.box))) continue
     if (!run.used) log(ctx, 'hit', guess.why)
     run.used = true

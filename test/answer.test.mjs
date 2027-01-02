@@ -220,3 +220,20 @@ test('짚으며 같은 말을 되풀이하지 않고, 낱말을 눌렀으면 그
   assert.equal(kinds, 'say mark')
   assert.equal(steps[1].region.box.y, box.y)
 })
+
+test('일부만 있으면 답부터 말하고, 없는 것은 정해진 말로 알린다', async (t) => {
+  const app = start(t, [[{ ...plan, found: 'partial', lacks: '까닭' }, { say: '안쪽도 변하기 때문이에요. 까닭만 자료에 있어요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '까닭만 나와 있어요.' }]])
+  const { steps, kinds } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say go say mark back')
+  assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있고 까닭은 없어요.'])
+})
+
+test('말없이 짚거나 쓰기만 한 답을 실패로 알리지 않는다', async (t) => {
+  const show = { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '' }
+  const app = start(t, [[plan, show], [plan, { add: '안쪽 미분을 곱한다' }]], { rate: (text) => (text.includes('합성함수의 미분') ? 0.5 : 0) })
+  const shown = await app.ask('calc/7/(3x²-1)^5')
+  assert.deepEqual([shown.kinds, shown.steps[2].text, shown.outcome.found], ['go mark say back', '여기에 적혀 있어요.', 'yes'])
+  const written = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(written.kinds, 'write')
+  assert.notEqual(written.outcome.found, 'failed')
+})

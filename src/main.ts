@@ -1,6 +1,7 @@
 import './style.css'
 import { getNote, onOffline } from './api.ts'
 import { openEditor } from './editor.ts'
+import { startDots } from './foresee/index.ts'
 import { openLibrary } from './library.ts'
 import { dropTab } from './tabs.ts'
 
@@ -51,5 +52,6 @@ async function show() {
   app.replaceChildren(root)
 }
 
+startDots()
 addEventListener('hashchange', () => show().catch((error) => fail(error)))
 show().catch((error) => fail(error))

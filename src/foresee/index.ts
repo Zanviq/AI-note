@@ -1,20 +1,8 @@
 import type { Dot, Settings } from '../../server/foresee/index.ts'
-import type { Ask } from '../../shared/agent.ts'
 import { agent } from '../agent.ts'
-import type { Note } from '../api.ts'
 import { PAGE_W } from '../ink.ts'
+import { onDesk, onTutor, openAsk, toScreen, type Desk } from '../tutor/index.ts'
 import { ask as dialog, esc } from '../ui.ts'
-import type { View } from '../view.ts'
-
-/** 편집기가 내주는 것 중 점에 필요한 것 */
-type Desk = {
-  note: Note
-  el: HTMLElement
-  view(): View
-  top(pageId: string): number
-  /** 화면이 움직이거나 다시 그려질 때마다 부른다. 그만 듣는 함수를 준다 */
-  watch(fn: () => void): () => void
-}
 
 const EVERY_MS = 10_000
 const TURN_MS = 400 // 쪽을 빠르게 넘길 때는 묻지 않는다
@@ -22,7 +10,7 @@ const PEN_MS = 3000 // 쓰는 손 옆에 새 점이 튀어나오지 않게, 펜�
 const EDGE = 14
 
 /** 답을 준비해 둔 줄 옆, 종이 오른쪽 가장자리에 작은 점을 찍는다. 누르기 전에는 아무것도 열지 않는다. */
-export function showDots(desk: Desk, open: (ask: Ask) => void) {
+function showDots(desk: Desk) {
   const layer = document.createElement('div')
   layer.className = 'foresee'
   desk.el.append(layer)
@@ -37,8 +25,8 @@ export function showDots(desk: Desk, open: (ask: Ask) => void) {
   /** 화면 가운데에 있는 쪽 */
   function here() {
     const { y, s } = desk.view()
-    const middle = (desk.el.clientHeight / 2 - y) / s
-    return (desk.note.pages.findLast((p) => desk.top(p.id) <= middle) ?? desk.note.pages[0]).id
+    const middle = (desk.size().h / 2 - y) / s
+    return (desk.note.pages.findLast((p) => desk.top(p.id)! <= middle) ?? desk.note.pages[0]).id
   }
 
   function draw() {
@@ -51,14 +39,13 @@ export function showDots(desk: Desk, open: (ask: Ask) => void) {
   }
 
   function move() {
-    const { x, y, s } = desk.view()
-    const { clientWidth: w, clientHeight: h } = desk.el
+    const { w, h } = desk.size()
     for (const [i, el] of [...layer.children].entries()) {
       const { pageId, box } = dots[i]
-      const top = y + (desk.top(pageId) + box.y + box.h / 2) * s
+      const { x, y } = toScreen(desk, pageId, { x: PAGE_W, y: box.y + box.h / 2 })
       const button = el as HTMLElement
-      button.hidden = !(top > 0 && top < h)
-      button.style.translate = `${Math.min(w - EDGE, x + PAGE_W * s)}px ${top}px`
+      button.hidden = desk.top(pageId) === undefined || y < 0 || y > h
+      button.style.translate = `${Math.min(w - EDGE, x)}px ${y}px`
     }
   }
 
@@ -99,7 +86,7 @@ export function showDots(desk: Desk, open: (ask: Ask) => void) {
     const [dot] = dots.splice(i, 1)
     asked++ // 이미 떠난 요청이 방금 연 점을 되살리지 않게 한다
     draw()
-    open(dot.ask)
+    openAsk(dot.ask)
   }
   const stop = desk.watch(watch)
   const timer = setInterval(look, EVERY_MS)
@@ -119,6 +106,16 @@ export function showDots(desk: Desk, open: (ask: Ask) => void) {
     },
   }
 }
+
+/** 편집기가 열릴 때마다 점을 붙인다. 앱을 켤 때 한 번 부른다. */
+export const startDots = () => onDesk((desk) => {
+  const dots = showDots(desk)
+  const off = onTutor(dots.hide)
+  return () => {
+    off()
+    dots.close()
+  }
+})
 
 /** 미리 준비하기를 켜고 끄는 창 */
 export async function foreseeSettings() {

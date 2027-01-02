@@ -1,5 +1,5 @@
 import type { Ask, Block, Region, Step } from '../../shared/agent.ts'
-import { bounds, type Box, type Item } from '../../src/ink.ts'
+import { bounds, within, type Box, type Item } from '../../src/ink.ts'
 import { answer, remember, type Outcome } from '../answer/index.ts'
 import type { Area, Ctx } from '../area.ts'
 import { readBlocks } from '../blocks.ts'
@@ -142,7 +142,9 @@ function matches(mine: { ask: Ask; why: Why; role: Block['role'] }, ask: Ask) {
   if (mine.why === 'term') return !!ask.at && overlap(box, { x: ask.at.x - 4, y: ask.at.y - 4, w: 8, h: 8 }) > 0
   // 답변 엔진은 질문과 풀이, 낱말 하나짜리 줄이 아니면 눌린 낱말을 묻는 것으로 본다. 줄 전체를 설명한 답으로 대신하지 않는다.
   if (ask.at && !['question', 'solution', 'term'].includes(mine.role) && (mine.why === 'hard' || mine.why === 'marked')) return false
-  return ask.blockIds.includes(mine.ask.blockIds[0]) || alike(box, ask.region.box)
+  if (ask.blockIds.length) return ask.blockIds.includes(mine.ask.blockIds[0]) || alike(box, ask.region.box)
+  // 화면은 눌린 글의 그림에서 줄을 찾으므로 상자가 조금 다르다. 누른 자리가 이 줄 안이면 같은 줄이다.
+  return alike(box, ask.region.box) || (!!ask.at && ask.region.box.h < box.h * 2 && within({ ...box, y: box.y - 6, h: box.h + 12 }, ask.at))
 }
 const rowMatches = (row: Row, ask: Ask) => matches({ ask: JSON.parse(row.ask), why: row.why, role: row.role }, ask)
 

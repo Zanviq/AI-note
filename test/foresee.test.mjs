@@ -115,6 +115,9 @@ test('준비한 답은 바로 나오고, 점은 열면 사라진다', async (t) 
   assert.deepEqual(steps, [{ do: 'say', text: '답', where: 'bubble' }])
   assert.deepEqual(await app.look(), [])
   assert.ok(recall(app.ctx, askOf(q, { blockIds: ['again'] }))) // 인식을 다시 해서 아이디가 바뀌었다
+  const tapped = (y) => recall(app.ctx, { id: 'tap', region: { noteId: 'n1', pageId: 'a', box: { x: 120, y: y - 12, w: 200, h: 24 } }, at: { x: 150, y }, blockIds: [] })
+  assert.ok(tapped(120)) // 화면은 눌린 글의 그림에서 찾은 상자만 보낸다
+  assert.equal(tapped(170), undefined)
   assert.equal(recall(app.ctx, askOf(q, { text: '더 쉽게' })), undefined)
   assert.equal(recall(app.ctx, askOf(q, { mode: 'hint' })), undefined)
   const [, stats] = await app.call('GET', 'foresee/stats')

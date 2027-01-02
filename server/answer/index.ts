@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { MAX_PIECES, pieceOf } from '../../shared/sheet.ts'
 import type { Ask, Block, MarkStyle, Region, Step } from '../../shared/agent.ts'
 import type { Box } from '../../src/ink.ts'
 import type { Area, Ctx } from '../area.ts'
@@ -8,7 +10,7 @@ import { habits } from '../style/index.ts'
 import { findSpace, locate } from './ground.ts'
 import { createHistory } from './history.ts'
 import { createLibrary, type PageInfo } from './library.ts'
-import { HINT, SYSTEM, sheet, type Sheet } from './prompt.ts'
+import { HINT, SHEET, SYSTEM, sheet, type Sheet } from './prompt.ts'
 import { createSearch, split, type Passage } from './search.ts'
 import { createVectors } from './vectors.ts'
 
@@ -40,6 +42,12 @@ const UNSURE = 0.8        // 짚은 글이 이보다 흐리게 읽혔으면 다�
 /** 물음이 어떤 것인지 한 번에 묻는 말. 답은 0~1이다. */
 const SENSES = {
   study: '학생이 누른 글이 공부에 관한 것인가? 과목에서 배우는 말, 공부 내용, 풀이, 그에 대한 물음이면 그렇다. 인사, 혼잣말, 감정, 약속, 낙서면 아니다.',
+  how: '여러 단계로 이어지는 과정이나 방법을 설명해야 답이 되는가?',
+  calc: '식을 세우거나 여러 줄로 계산을 전개해야 답이 되는가?',
+  compare: '둘 이상의 것을 견주거나 관계를 묻는가?',
+  picture: '그래프의 모양, 물체의 움직임, 위치나 방향, 여러 단계의 흐름처럼 그려서 보여 줘야 이해되는 내용인가? 낱말의 뜻, 날짜, 이름, 수치처럼 말로 끝나는 것이면 아니다.',
+  looks: '실제 사물의 생김새나 구조를 그림으로 봐야 답이 되는가?',
+  short: '한두 문장이면 충분히 답이 되는가?',
 }
 type Senses = Partial<Record<keyof typeof SENSES, { noul: number }>>
 const DECISION = 'gemini-decision-2'
@@ -48,7 +56,9 @@ const STYLES = ['underline', 'circle', 'box', 'highlight', 'arrow', 'star']
 const keyOf = (r: { noteId: string; pageId: string }) => `${r.noteId}/${r.pageId}`
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 const letters = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
-const textOf = (steps: Step[]) => steps.flatMap((s) => (s.do === 'say' || s.do === 'write' ? s.text : [])).join(' ')
+/** 종이에 쓴 것을 글로. 이어 묻는 말에 답할 때와 종이 위의 글을 짚을 때 쓴다. */
+const wordsOf = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.entries(v).filter(([key]) => key !== 'kind').map(([, one]) => wordsOf(one)).filter(Boolean).join(' ') : '')
+const textOf = (steps: Step[]) => steps.flatMap((s) => (s.do === 'say' || s.do === 'write' ? s.text : s.do === 'sheet' ? `(종이에 쓴 것) ${s.title}:` : s.do === 'put' ? wordsOf(s.piece) : [])).join(' ')
 
 const pairs = (text: string) => { const t = letters(text); return Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)) }
 /** 글자 대부분이 앞에서 한 말에 이미 나왔는가 */
@@ -92,6 +102,15 @@ async function* objects(parts: AsyncIterable<Part>): AsyncGenerator<Record<strin
   if (!found && all.trim() && start < 0) yield { say: all.trim() }
 }
 
+/** 종이에 쓰고 그릴 물음인가. 자료에 답이 있으면 짚는 것이 먼저이므로, 그려야만 보이는 때로 좁힌다. */
+function needsSheet(senses: Senses | undefined, has: boolean) {
+  const at = (id: keyof typeof SENSES) => senses?.[id]?.noul ?? 0
+  // 생김새를 묻는 것은 상자와 동그라미로 그리면 더 헷갈린다. 그림을 만들 수 있을 때까지는 말로 답한다.
+  if (at('study') < 0.5 || (at('looks') >= 0.6 && at('how') < 0.6)) return false
+  return has ? at('picture') >= 0.88 || at('calc') >= 0.6 || (at('compare') >= 0.6 && at('short') < 0.3 && at('picture') >= 0.5)
+    : Math.max(at('picture'), at('calc'), at('how')) >= 0.6
+}
+
 /** 늦거나 실패하면 undefined. 곁들이는 확인이 답을 막지 않게 한다. */
 function within<T>(ms: number, work: Promise<T>) {
   let timer: NodeJS.Timeout
@@ -119,7 +138,7 @@ function createEngine(ctx: Ctx) {
    * 말이 달라도 뜻이 맞는 묶음을 고른다. 벡터가 가까운 것, 낱말이 걸린 것, 질문한 노트, 최근에 고친 노트 순서로
    * 앞부분을 모아 결정 모델에게 한 번에 묻는다.
    */
-  async function skim(question: string, near: string, first: Passage[], signal: AbortSignal): Promise<Passage[]> {
+  async function skim(question: string, near: string, first: Passage[], signal: AbortSignal): Promise<{ passage: Passage; score: number }[]> {
     const every = passagesOf(near)
     for (const noteId of vectors.missing(every)) later(noteId)
     // 다 훑을 수 있을 만큼 적으면 벡터를 기다리지 않는다.
@@ -134,7 +153,7 @@ function createEngine(ctx: Ctx) {
       [`s${i}`, `#${i}가 질문의 답에 직접 쓰이는가?`])), signal))
     return all.map((passage, i) => ({ passage, score: scores?.[`s${i}`]?.noul ?? 0 }))
       .filter(({ passage, score }) => score >= 0.3 || (!scores && close.slice(0, 4).includes(passage)))
-      .sort((a, b) => b.score - a.score).slice(0, 6).map(({ passage }) => passage)
+      .sort((a, b) => b.score - a.score).slice(0, 6)
   }
 
   /** 물음의 성격. 찾는 동안 함께 묻고, 늦거나 실패하면 모르는 것으로 둔다. */
@@ -206,7 +225,9 @@ function createEngine(ctx: Ctx) {
     skimming.catch(() => {}) // 아래에서 기다리지 않을 때도 있다
     // 물음도 아니고 공부에 관한 것도 아닌 글. 자료를 건네지 않아야 엉뚱한 곳을 짚을 일이 없다.
     const quiet = outcome.quiet = bare && !ask.find && ((await sensing)?.study?.noul ?? 1) < 0.5
-    const byMeaning = quiet ? [] : await skimming
+    const skimmed = quiet ? [] : await skimming
+    const byMeaning = skimmed.map(({ passage }) => passage)
+    const drawable = !quiet && ask.mode !== 'hint' && needsSheet(await sensing, skimmed.some(({ score }) => score >= 0.5))
     signal.throwIfAborted()
     const passages = new Map<string, Passage>()
     const take = (found: Passage[], limit: number) => {
@@ -240,12 +261,23 @@ function createEngine(ctx: Ctx) {
     let planned = false
     let open = keyOf(ask.region) // 지금 펼쳐 둔 쪽
     let marks = 0
+    let paper: { id: string; at: number; texts: string[] } | undefined // 펴 놓은 종이
     let stay = false // 뜻만 알려 주면 되는 답. 쪽을 넘기거나 긋지 않고 출처만 남긴다
     let source = ''
     let lacks = '' // 자료에 일부만 있을 때 알릴 말. 모델에게 맡기면 있고 없음이 뒤집힐 때가 있다
 
+    /** 자료에 뜻이 적힌 낱말이면 그 자리의 말로 끝낸다. */
+    const paperOk = () => drawable && !(stay && outcome.found === 'yes')
     const here = () => outcome.intent === 'read' || outcome.intent === 'chat'
     const say = (text: string, refs?: Region[]): Step => { said.push(text); return { do: 'say', text, where, ...(refs && { refs }) } }
+
+    /** 종이는 질문한 자리에 편다. 다른 쪽을 짚고 있었으면 먼저 돌아온다. */
+    function* unfold(title: string): Generator<Step> {
+      if (open !== keyOf(ask.region)) yield { do: 'back' }
+      open = keyOf(ask.region)
+      paper = { id: randomUUID(), at: 0, texts: [] }
+      yield { do: 'sheet', id: paper.id, title: title.slice(0, 60) || outcome.topic || '설명', region: { ...ask.region, box } }
+    }
 
     let rated: ReturnType<typeof rate> = Promise.resolve(undefined)
     let names = new Map<Block, string>()
@@ -268,7 +300,7 @@ function createEngine(ctx: Ctx) {
 
       let more: { search: string[]; open: PageInfo[] } | undefined
       const reply = ctx.gemini.stream({
-        use: 'answer', signal, system: SYSTEM + (ask.mode === 'hint' ? HINT : ''), input: view.text, maxTokens: 8192,
+        use: 'answer', signal, system: SYSTEM + (drawable ? SHEET : '') + (ask.mode === 'hint' ? HINT : ''), input: view.text, maxTokens: 8192,
         model: 'tutor', thinking: hard ? 'low' : 'minimal',
       })
       for await (const line of objects(reply)) {
@@ -286,7 +318,7 @@ function createEngine(ctx: Ctx) {
           stay = outcome.intent === 'meaning' && !/왜|까닭|이유/.test(question)
           outcome.found = line.found === 'no' || line.found === 'partial' ? line.found : 'yes'
           if (outcome.found === 'partial') {
-            lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
+            lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있어서 까닭은 제가 보탰어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있어서 방법은 제가 보탰어요.' : '자료에는 여기까지만 있어서 나머지는 제가 보탰어요.'
           }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
           // 적힌 글을 묻거나 인사를 건넨 것이면 자료에 있고 없음을 따지지 않는다.
@@ -298,6 +330,18 @@ function createEngine(ctx: Ctx) {
           // 눈앞의 글이나 인사에 답하는 것이므로 짚거나 여백에 옮겨 쓰지 않는다.
           const text = clean(line.say)
           if (text && !repeats(text, said) && !(outcome.intent === 'chat' && said.length)) yield say(text)
+        } else if (paperOk() && typeof line.note === 'string') {
+          if (!paper) yield* unfold(clean(line.note))
+        } else if (paperOk() && typeof line.mark === 'string') {
+          const mark = line.mark.trim(), at = mark ? paper?.texts.findLastIndex((text) => text.includes(mark)) ?? -1 : -1
+          if (paper && at >= 0) yield { do: 'point', sheet: paper.id, at, text: mark, style: (STYLES.includes(line.style as string) ? line.style : 'underline') as MarkStyle }
+        } else if (paperOk() && ['write', 'formula', 'draw'].some((key) => key in line)) {
+          const piece = pieceOf(line)
+          if (!piece || (paper && paper.at >= MAX_PIECES)) continue
+          // 제목 없이 쓰기 시작할 때가 있다. 버리지 않고 종이를 먼저 편다.
+          if (!paper) yield* unfold('')
+          yield { do: 'put', sheet: paper!.id, at: paper!.at++, piece }
+          paper!.texts.push(wordsOf(piece))
         } else if (typeof line.show === 'string') {
           if (outcome.found === 'no') continue
           const spots = locate(view.lines.get(line.show.match(/L\d+/)?.[0] ?? ''), typeof line.quote === 'string' ? line.quote : '', lines)
@@ -359,7 +403,7 @@ function createEngine(ctx: Ctx) {
       // 말풍선에서 끝나는 답이므로 여백에 쓰지 않는다. 말이 없었으면 쓰려던 글을 말한다.
       const [first] = adds.splice(0)
       if (!said.length && first) yield say(first.text)
-      if (lacks && marks && said.length) yield say('자료에는 일부만 나와 있어요.')
+      if (lacks && marks && said.length) yield say('자료에는 일부만 있어서 나머지는 제가 보탰어요.')
     }
     if (lacks && !marks && said.length) yield say('자료에서 확실한 근거는 찾지 못했어요.')
     if (!said.length && outcome.intent === 'read') {
@@ -369,7 +413,7 @@ function createEngine(ctx: Ctx) {
       yield say(seen ? `'${seen}'${code >= 0 && code < 11172 && code % 28 === 0 ? '라고' : '이라고'} 적혀 있어요.` : '이 쪽에서 읽은 글이 없어요.')
     }
     if (!said.length && marks) yield say(stay ? source : '여기에 적혀 있어요.')
-    if (!said.length && !adds.length) {
+    if (!said.length && !adds.length && !paper?.at) {
       outcome.found = outcome.dropped.length ? 'no' : 'failed'
       yield say(outcome.dropped.length ? '자료에서 확실한 근거를 찾지 못했어요.' : '답을 만들지 못했어요. 다시 눌러 주세요.')
     }
@@ -377,6 +421,7 @@ function createEngine(ctx: Ctx) {
     // 까닭을 말하지 않고 여백에만 쓰려 했으면 말로도 답한다.
     if (lacks && adds.length && said.every((text) => text === lacks)) yield say(adds[0].text)
 
+    if (paper) adds.length = 0 // 종이에 썼으면 여백에는 쓰지 않는다
     const taken = [...own.map((b) => b.box), ...library.taken(noteId, pageId)]
     for (const { text, latex } of adds) {
       const space = findSpace(text, box, asked.h, taken)
@@ -386,7 +431,7 @@ function createEngine(ctx: Ctx) {
       yield { do: 'write', region: { noteId, pageId, box: space }, text, ...(latex && { latex }) }
     }
 
-    outcome.answer = said.join(' ')
+    outcome.answer = [...said, ...(paper?.texts ?? [])].join(' ')
     outcome.reads = [...reads.values()]
     if (!background.getStore()) keep(ask, outcome)
     return outcome

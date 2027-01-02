@@ -234,7 +234,7 @@ test('일부만 있으면 답부터 말하고, 없는 것은 정해진 말로 �
   const app = start(t, [[{ ...plan, found: 'partial', lacks: '까닭' }, { say: '안쪽도 변하기 때문이에요. 까닭만 자료에 있어요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '까닭만 나와 있어요.' }]])
   const { steps, kinds } = await app.ask('calc/7', { text: '왜 안쪽도 미분해?' })
   assert.equal(kinds, 'say go say mark back')
-  assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있고 까닭은 없어요.'])
+  assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있어서 까닭은 제가 보탰어요.'])
 })
 
 test('말없이 짚거나 쓰기만 한 답을 실패로 알리지 않는다', async (t) => {
@@ -272,7 +272,7 @@ test('뜻만 물으면 화면을 옮기거나 긋지 않고 출처만 남긴다'
   assert.equal(kinds, 'say say')
   assert.deepEqual([steps[1].text, steps[1].refs[0].pageId, outcome.found], ['', 'p4', 'yes'])
   // 말없이 여백에 쓰려 했으면 그 글을 말하고, 쓰지 않은 근거는 대신 찾아 붙이지 않는다.
-  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['', '미분 규칙', '자료에는 일부만 나와 있어요.'])
+  assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['', '미분 규칙', '자료에는 일부만 있어서 나머지는 제가 보탰어요.'])
   assert.deepEqual((await app.ask('calc/7/(3x²-1)^5')).steps.map((s) => s.text), ['미분 규칙이에요.'])
 })
 
@@ -301,4 +301,22 @@ test('공부 물음이 아닌 글에는 자료를 건네지 않고 말만 한다
   assert.deepEqual([sought.kinds, sought.outcome.quiet], ['say go mark back', false])
   // 직접 적은 물음은 거르지 않는다.
   assert.equal((await app.ask('calc/7', { text: '합성함수 미분 어디 적었지?' })).kinds, 'say go mark back')
+})
+
+test('그려야 할 물음이면 짚은 뒤 돌아와 종이를 펴고, 틀린 조각과 여백 글은 버린다', async (t) => {
+  const reply = [plan, { say: '안쪽도 미분해요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '' },
+    { formula: 'y=u^5', why: '바깥' }, { note: '늦은 제목' }, { draw: 'plot', curves: [{ f: 'alert(1)' }], x: [0, 1] }, { draw: 'flow', nodes: ['바깥', '안쪽'], links: [[0, 1, '곱하기']] },
+    { mark: '안쪽', style: 'circle' }, { mark: '없는 글자', style: 'circle' }, { add: '여백' }, ...Array.from({ length: 9 }, (_, i) => ({ write: `줄 ${i}` }))]
+  const app = start(t, [reply, reply, [plan, { say: '이어서요.' }]], { sense: { calc: 0.9 } })
+  const { kinds, steps, outcome } = await app.ask('calc/7/(3x²-1)^5')
+  assert.equal(kinds, 'say go mark back sheet put put point put put put put')
+  const [sheet, first, second, point] = steps.slice(4)
+  assert.deepEqual([sheet.title, sheet.region.pageId, first.piece.kind, second.at, point.at, point.text], ['연쇄법칙', 'p7', 'formula', 1, 1, '안쪽'])
+  assert.ok(steps.filter((s) => s.do === 'put').every((s) => s.sheet === sheet.id))
+  assert.match(outcome.answer, /곱하기/)
+})
+
+test('말로 끝나는 물음에는 모델이 쓰려 해도 종이를 펴지 않는다', async (t) => {
+  const app = start(t, [[{ ...plan, found: 'no' }, { say: '답이에요.' }, { note: '제목' }, { write: '종이 글' }, { add: '여백' }]], { sense: { how: 0.5, short: 0.9 } })
+  assert.equal((await app.ask('hist/5/정약용이')).kinds, 'say say write')
 })

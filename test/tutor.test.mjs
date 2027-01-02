@@ -14,7 +14,7 @@ function desk() {
   const taps = createTaps({
     allow: ({ x }) => x < 110,
     aim: (spot, first, loose) => !loose || (spot.x <= 100 && first.x <= 100),
-    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, cancel: () => { log.canceled++ },
+    commit: (inks) => log.saved.push(...inks), ask: () => { log.asked++ }, retract: (ink) => log.saved.splice(log.saved.indexOf(ink), 1), cancel: () => { log.canceled++ },
   })
   let now = 1000
   return {
@@ -44,8 +44,23 @@ test('마우스는 천천히 더블 클릭해도 묻는다', async () => {
   d.touch(50, 50, 'a', { hold: 300, mouse: true }); d.rest(450); d.touch(50, 50, 'b', { hold: 300, mouse: true })
   assert.deepEqual(d.log, { saved: [], asked: 1, canceled: 0 })
   const pen = desk() // 펜을 오래 누른 점은 글씨다
-  pen.touch(50, 50, 'a', { hold: 300 }); pen.rest(100); pen.touch(50, 50, 'b', { hold: 300 })
+  pen.touch(50, 50, 'a', { hold: 400 }); pen.rest(100); pen.touch(50, 50, 'b', { hold: 400 })
   assert.deepEqual(pen.log, { saved: ['a', 'b'], asked: 0, canceled: 0 })
+})
+
+test('첫 점을 남긴 뒤라도 곧 같은 글을 또 누르면 그 점을 지우고 묻는다', async () => {
+  const slow = async (rest, x = 50, dx = 0) => {
+    const d = desk()
+    d.touch(x, 50, 'a')
+    await pause(420)
+    d.rest(rest); d.touch(x + dx, 50, 'b')
+    await pause(420)
+    return d.log
+  }
+  assert.deepEqual(await slow(700), { saved: [], asked: 1, canceled: 0 })
+  assert.deepEqual(await slow(1200), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 너무 늦으면 따로 찍은 점
+  assert.deepEqual(await slow(700, 50, 12), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 떨어진 점은 쌍점
+  assert.deepEqual(await slow(700, 105), { saved: ['a', 'b'], asked: 0, canceled: 0 }) // 글 옆
 })
 
 test('점 하나, 빈 곳의 점, 글 옆의 쌍점은 그대로 남는다', async () => {

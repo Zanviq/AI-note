@@ -891,6 +891,13 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     const kept = inks.filter((ink) => note.pages.some((p) => p.id === ink.page))
     if (kept.length) commit({ add: kept, remove: [] })
     drawLive()
+  }, (ink) => {
+    // 쓴 적이 없는 것처럼 되돌리기 기록에서도 뺀다.
+    const at = undo.findLastIndex((change) => change.add.includes(ink))
+    if (at < 0) return
+    undo.splice(at, 1)
+    apply({ add: [], remove: [ink] })
+    showHistory()
   })
 
   const resize = new ResizeObserver(() => {

@@ -773,6 +773,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     const row = Object.assign(document.createElement('div'), { className: 'acts' })
     if (state === 'failed') row.append(button('다시 묻기', () => { const { ask } = talk!; open({ ...ask, id: newId() }) }, true))
     if (state === 'done') {
+      if (talk!.feed.offer === 'find') row.append(button('자료에서 찾기', () => { const { ask, question, pen } = talk!; open({ ...ask, id: newId(), find: true }, { question, pen }) }))
       if (box === bubble) row.append(button('이어 묻기', () => followUp(after)))
       if (toured || halted) row.append(button('다시 보기', () => { play() }))
       if (drawn.length && !kept) row.append(button('표시 남기기', keep))

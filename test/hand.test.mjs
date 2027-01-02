@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { saveBlocks } from '../server/blocks.ts'
 import { align } from '../server/style/align.ts'
-import { emphasisOf, gather, learnPage } from '../server/style/learn.ts'
+import { proof, round, weakOf } from '../server/style/proof.ts'
+import { blankLesson, emphasisOf, gather, learnPage } from '../server/style/learn.ts'
 import { findMarks } from '../server/style/marks.ts'
-import { random } from '../src/hand/compose.ts'
-import { frame, partsOf, plainInk } from '../src/hand/hangul.ts'
+import { glyph, random } from '../src/hand/compose.ts'
+import { frame, partInk, partsOf, plainInk } from '../src/hand/hangul.ts'
 import { BLANK_HAND, mark, measure, write } from '../src/hand/index.ts'
 import { createApi } from '../server.ts'
 
@@ -154,6 +155,9 @@ test('쪽을 읽으면 배우고, 알려 준 문장에서는 바로 배운다', 
   await api.agent.jobs.flush('style.learn', 'n1/a')
   now = await hand()
   assert.ok(now.chars['급'] && now.chars['쥐'] && Math.abs(now.size - 36) < 5)
+  await api.agent.jobs.flush('style.proof', 'hand')
+  const { weak } = await hand()
+  assert.ok(weak && Object.values(weak).every((level) => level === 1 || level === 2))
   await call('POST', 'agent/style/forget', {})
   assert.ok(!(await hand()).chars['쥐'] && (await hand()).chars['급'])
   await call('PATCH', 'notes/n1', { trashedAt: 5 })
@@ -170,4 +174,28 @@ test('미리 잰 크기 그대로 쓰면 넘치지 않는다', async () => {
       assert.ok(room.w <= w + 2 && !done.overflow && done.size === Math.max(20, em), `${w} ${em}`)
     }
   }
+})
+
+test('다른 글자로 읽히는 표본은 버리고, 그래도 다르게 읽히는 글자는 기본 획으로 쓴다', async () => {
+  const sample = (char) => ({ ink: partInk(partsOf(char)[0]), cost: 1 })
+  // ㅁ 자리에 둥근 ㅇ을 넣는다.
+  const lesson = { ...blankLesson(), parts: { 'ㅁ:side': [sample('아')], 'ㄴ:side': [sample('나')] } }
+  await proof(lesson)
+  assert.deepEqual(Object.keys(lesson.parts), ['ㄴ:side'])
+  const hand = { ...BLANK_HAND, parts: { 'ㅁ:side': [sample('아').ink] } }
+  const weak = await weakOf(hand)
+  assert.equal(weak['마'], 2)
+  const same = (a, b) => assert.deepEqual(glyph('마', a, random(3)), glyph('마', b, random(3)))
+  same({ ...hand, weak }, BLANK_HAND)
+})
+
+test('동그라미로 닫히지 않은 ㅇ은 쓰지 않는다', () => {
+  const arc = (from, to, back) => {
+    const line = Array.from({ length: 20 }, (_, i) => from + ((to - from) * i) / 19).map((a) => [50 + 30 * Math.cos(a), 50 + 40 * Math.sin(a), 0.5, 0])
+    return back ? line.reverse() : line
+  }
+  assert.ok(round([arc(0, 6.1)]))
+  // 위에서 두 번에 나눠 그린 동그라미
+  assert.ok(round([arc(-1.57, 1.57), arc(1.57, 4.71, true)]))
+  assert.ok(!round([arc(0.9, 5.3)]))
 })

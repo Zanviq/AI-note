@@ -17,6 +17,8 @@ export type Random = () => number
 export const partKey = ({ jamo, slot, half }: Pick<Part, 'jamo' | 'slot' | 'half'>) => `${jamo}:${slot}${half ? '/' : ''}`
 
 const CONSONANT: Slot[] = ['side', 'corner', 'top', 'final']
+/** 배운 적 없는 자리에는 같은 자모의 다른 자리 표본을 빌려 쓴다. 이 표본이 쓰일 수 있는 자리인지. */
+export const lends = (key: string, part: Part) => key.startsWith(part.jamo + ':') && (!CONSONANT.includes(part.slot) ? partKey(part).replace('/', '') === key.replace('/', '') : !bends(part.jamo) || drops(key.split(':')[1].replace('/', '') as Slot) === drops(part.slot))
 /** ㄱ과 ㅋ은 모음 옆과 위에서 모양이 달라 서로 빌리지 않는다. */
 const bends = (jamo: string) => jamo === 'ㄱ' || jamo === 'ㅋ'
 
@@ -70,6 +72,9 @@ export type Glyph = { ink: Ink; w: number; own: 0 | 1 | 2 }
 
 /** 한 글자를 쓴다. 학생이 쓴 글자가 있으면 그 획을, 없으면 학생의 자모를 모아, 그것도 없으면 기본 획을 쓴다. */
 export function glyph(char: string, hand: Hand, rand: Random): Glyph | undefined {
+  // 그대로 쓰면 다른 글자로 읽히는 글자는 반듯한 쪽으로 물러난다. 기울기와 간격은 그대로다.
+  const weak = hand.weak?.[char]
+  if (weak) hand = { ...hand, chars: {}, places: {}, ...(weak === 2 && { parts: {} }) }
   const whole = hand.chars[char]
   let ink: Ink | undefined
   let own: Glyph['own'] = 0

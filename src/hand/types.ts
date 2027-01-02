@@ -25,6 +25,8 @@ export type MarkHabit = {
 
 /** 학생의 글씨와 표시 습관. 배운 것이 없으면 BLANK_HAND다. */
 export type Hand = {
+  /** 학생의 획으로 쓰면 다르게 읽히는 글자. 1은 자모만 학생의 것으로 반듯하게, 2는 기본 획으로 쓴다. */
+  weak?: Record<string, 1 | 2>
   version: 1
   /** 글자 하나를 통째로 쓴 표본 */
   chars: Record<string, Ink[]>

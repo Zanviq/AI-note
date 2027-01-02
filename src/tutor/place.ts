@@ -2,16 +2,20 @@ import type { Box, Spot } from '../ink.ts'
 import { fitScale, type Size, type View } from '../view.ts'
 
 export type Side = 'above' | 'below' | 'left' | 'right' | 'over'
-export type Place = Spot & { side: Side; align: number }
+/** far는 글에서 더 떨어뜨린 거리(px). 바로 옆이 글로 차 있으면 조금 떨어진 빈 곳에 놓는다. */
+export type Place = Spot & { side: Side; align: number; far: number }
 const GAP = 14
+const FAR = [0, 30, 60, 90, 120, 160, 200, 250, 300]
+/** 이보다 많이 깔리면 글을 가리는 것이다. */
+export const CLEAR = 0.004
 
 /** 글(target)의 어느 쪽에 어떻게 맞춰 놓을지가 정해졌을 때의 자리 */
-export function placeAt(side: Side, align: number, target: Box, size: Size): Spot {
+export function placeAt(side: Side, align: number, target: Box, size: Size, far = 0): Spot {
   const x = target.x + (target.w - size.w) * align, y = target.y + (target.h - size.h) * align
-  if (side === 'above') return { x, y: target.y - GAP - size.h }
-  if (side === 'below') return { x, y: target.y + target.h + GAP }
-  if (side === 'left') return { x: target.x - GAP - size.w, y }
-  if (side === 'right') return { x: target.x + target.w + GAP, y }
+  if (side === 'above') return { x, y: target.y - GAP - far - size.h }
+  if (side === 'below') return { x, y: target.y + target.h + GAP + far }
+  if (side === 'left') return { x: target.x - GAP - far - size.w, y }
+  if (side === 'right') return { x: target.x + target.w + GAP + far, y }
   return { x, y }
 }
 
@@ -26,22 +30,22 @@ export const into = (area: Box, { x, y }: Spot, size: Size): Spot => ({
  */
 export function placeBubble(area: Box, target: Box, size: Size, cover: (box: Box) => number, pen: boolean): Place {
   let best: (Place & { score: number }) | undefined
-  for (const side of ['below', 'above', 'right', 'left'] as const) for (const align of [0, 0.5, 1]) {
-    const spot = placeAt(side, align, target, size)
+  for (const side of ['below', 'above', 'right', 'left'] as const) for (const align of [0, 0.5, 1]) for (const far of FAR) {
+    const spot = placeAt(side, align, target, size, far)
     const kept = into(area, spot, size)
     // 글과 나란한 방향으로 밀리는 것은 괜찮지만 글 쪽으로 밀려 덮으면 안 된다.
     const slid = side === 'above' || side === 'below' ? spot.y !== kept.y : spot.x !== kept.x
     if (slid) continue
     const hand = pen && (side === 'right' || (side === 'below' && align > 0)) ? 60 : 0
     const hidden = cover({ ...kept, ...size })
-    // 손에 조금 가리는 것보다 남의 글을 덮는 것이 더 나쁘다.
-    const score = (hidden > 0.01 ? 60 + hidden * 500 : 0) + hand + Math.hypot(spot.x - kept.x, spot.y - kept.y) * 0.3
-      + { below: 0, above: 12, right: 30, left: 45 }[side] + align * 6
-    if (!best || score < best.score) best = { ...kept, side, align, score }
+    // 글을 덮느니 손에 조금 가리거나 조금 떨어진 곳이 낫다.
+    const score = (hidden > CLEAR ? 220 + hidden * 500 : 0) + hand + Math.hypot(spot.x - kept.x, spot.y - kept.y) * 0.3
+      + { below: 0, above: 12, right: 30, left: 45 }[side] + align * 6 + (far ? 20 + far * 0.35 : 0)
+    if (!best || score < best.score) best = { ...kept, side, align, far, score }
   }
-  if (best) return { x: best.x, y: best.y, side: best.side, align: best.align }
+  if (best) return { x: best.x, y: best.y, side: best.side, align: best.align, far: best.far }
   // 글이 화면만큼 크면(많이 확대했을 때) 덜 가리는 모서리에 얹는다.
-  const corners = [0, 1].map((align) => ({ ...into(area, { x: area.x + (area.w - size.w) / 2, y: align ? Infinity : -Infinity }, size), side: 'over' as const, align }))
+  const corners = [0, 1].map((align) => ({ ...into(area, { x: area.x + (area.w - size.w) / 2, y: align ? Infinity : -Infinity }, size), side: 'over' as const, align, far: 0 }))
   return corners.sort((a, b) => cover({ ...a, ...size }) - cover({ ...b, ...size }))[0]
 }
 

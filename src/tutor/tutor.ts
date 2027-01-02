@@ -11,7 +11,7 @@ import { createFeed, type Feed } from './feed.ts'
 import { handMark, handMeasure, handWrite } from './hand.ts'
 import { createLayer, type Drawn, type Layer } from './layer.ts'
 import { TUTOR_INK, TUTOR_LIGHT, inkTime, markStrokes } from './marks.ts'
-import { between, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
+import { CLEAR, between, into, placeAt, placeBubble, revealView, type Place } from './place.ts'
 import { hasTex, needTex, rich, tex } from './rich.ts'
 import { freeSpot, inkIn, isDark, whole, type Scan } from './scan.ts'
 import { lookingTime, readingTime } from './script.ts'
@@ -72,6 +72,7 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   bubble.querySelector('.grip')!.append(closeButton())
   side.querySelector('header')!.append(closeButton())
   let place: Place | null = null
+  let placedSize = ''
   let dragged: Spot | null = null
   let cover: { key: string; scan: Scan | null } | null = null
 
@@ -408,7 +409,10 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     if (!fit) return say(step.text) // 여백이 없으면 답 안에 쓴다
     const region = { ...step.region, box: fit.box }
     focus = region
+    spots = [...spots, region] // 쓰기 전에 말풍선이 비켜 준다
+    place = null
     if (!(await visit(region, me)) || me !== turn) return
+    placeIt()
     const dark = !!scan && isDark(scan, fit.box)
     const strokes = !own ? null : await handWrite(step.text, fit.box, fit.size, page, step.latex)
     if (me !== turn) return
@@ -689,25 +693,29 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
       bubble.style.translate = `${x}px ${y}px`
       return
     }
-    const fits = place && place.side !== 'over' && (() => {
-      const spot = placeAt(place.side, place.align, at, size), kept = into(area, spot, size)
-      return place.side === 'above' || place.side === 'below' ? Math.abs(spot.y - kept.y) < 1 : Math.abs(spot.x - kept.x) < 1
-    })()
-    if (!fits) {
-      const key = `${target.noteId}/${target.pageId}`
-      if (cover?.key !== key || !cover.scan) cover = { key, scan: scanPage(stage, pageOf(stage, target.pageId)!) }
-      const scan = cover.scan, { s } = stage.view(), origin = toScreen(stage, target.pageId, { x: 0, y: 0 })
-      place = placeBubble(area, at, size, (b) => {
-        const box = { x: (b.x - origin.x) / s, y: (b.y - origin.y) / s, w: b.w / s, h: b.h / s }
-        const onPage = (d: { noteId: string; pageId: string }) => d.noteId === target.noteId && d.pageId === target.pageId
-        // 비서가 쓴 것과 이제 짚을 줄도 가리지 않는다.
-        if (talk!.drawn.some((d) => onPage(d) && touching(bounds(d.item), box)) || spots.some((r) => onPage(r) && touching(r.box, box))) return 1
-        if (!scan) return 0
-        return Math.min(1, (inkIn(scan, box) / ((box.w * box.h) / 6.25)) * 8)
-      }, talk.pen)
+    const key = `${target.noteId}/${target.pageId}`
+    if (cover?.key !== key || !cover.scan) cover = { key, scan: scanPage(stage, pageOf(stage, target.pageId)!) }
+    const scan = cover.scan, { s } = stage.view(), origin = toScreen(stage, target.pageId, { x: 0, y: 0 })
+    const hides = (b: Box) => {
+      const box = { x: (b.x - origin.x) / s, y: (b.y - origin.y) / s, w: b.w / s, h: b.h / s }
+      const onPage = (d: { noteId: string; pageId: string }) => d.noteId === target.noteId && d.pageId === target.pageId
+      // 비서가 쓴 것과 이제 짚거나 쓸 자리도 가리지 않는다.
+      if (talk!.drawn.some((d) => onPage(d) && touching(bounds(d.item), box)) || spots.some((r) => onPage(r) && touching(r.box, box))) return 1
+      if (!scan) return 0
+      return Math.min(1, (inkIn(scan, box) / ((box.w * box.h) / 6.25)) * 8)
     }
-    const spot = place!.side === 'over' ? place! : into(area, placeAt(place!.side, place!.align, at, size), size)
-    bubble.dataset.side = place!.side
+    const spotOf = (p: Place) => placeAt(p.side, p.align, at, size, p.far)
+    const now = `${size.w}x${size.h}`
+    const fits = place && place.side !== 'over' && (() => {
+      const spot = spotOf(place), kept = into(area, spot, size)
+      const inside = place.side === 'above' || place.side === 'below' ? Math.abs(spot.y - kept.y) < 1 : Math.abs(spot.x - kept.x) < 1
+      // 말이 늘어 커진 말풍선이 글을 덮게 됐으면 자리를 다시 찾는다.
+      return inside && (now === placedSize || hides({ ...kept, ...size }) <= CLEAR)
+    })()
+    if (!fits) place = placeBubble(area, at, size, hides, talk.pen)
+    placedSize = now
+    const spot = place!.side === 'over' ? place! : into(area, spotOf(place!), size)
+    bubble.dataset.side = place!.far ? 'over' : place!.side
     bubble.style.setProperty('--tail', `${Math.max(22, Math.min(size.w - 22, at.x + Math.min(at.w / 2, 120) - spot.x))}px`)
     bubble.style.setProperty('--tail-y', `${Math.max(22, Math.min(size.h - 22, at.y + at.h / 2 - spot.y))}px`)
     bubble.style.translate = `${Math.round(spot.x)}px ${Math.round(spot.y)}px`

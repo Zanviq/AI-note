@@ -406,10 +406,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       a.loop = [onPage(spot, page)]
     }
     if (used !== 'pen') return
-    const { tool, color, width, opacity, straight } = tools.pens[tools.index]
+    const { tool, kind, color, width, opacity, straight } = tools.pens[tools.index]
     a.kind = 'draw'
     a.straight = straight
-    a.stroke = { id: newId(), page: note.pages[page].id, at: Date.now(), tool, color, width, opacity, points: [pointOf(e, a)] }
+    a.stroke = { id: newId(), page: note.pages[page].id, at: Date.now(), tool, kind, color, width, opacity, points: [pointOf(e, a)] }
     live.style.mixBlendMode = tool === 'marker' ? 'multiply' : 'normal'
     drawLive()
   }

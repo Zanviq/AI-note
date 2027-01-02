@@ -1,6 +1,6 @@
-import type { PDFImage, PDFPage } from '@cantoo/pdf-lib'
+import type { PDFImage, PDFOperator, PDFPage } from '@cantoo/pdf-lib'
 import { noteItems, type Note } from './api.ts'
-import { FONT, PAGE_W, bounds, drawItem, drawPaper, edgeOf, fileUrl, type Item, type Picture, type Stroke, type TextBox } from './ink.ts'
+import { FONT, GRAIN, PAGE_W, bounds, drawItem, drawPaper, fileUrl, grain, trace, type Item, type Picture, type Stroke, type TextBox } from './ink.ts'
 import { openPdf } from './pdf.ts'
 
 /** A4 폭(pt) */
@@ -37,6 +37,7 @@ export async function exportNote(note: Note) {
   const view = bytes && await openPdf(bytes)
 
   const images = new Map<string, Promise<PDFImage>>()
+  const grains = new Map<string, Promise<PDFImage>>()
   async function embedPicture({ file }: Picture) {
     const bitmap = await createImageBitmap(await (await fetch(fileUrl(file))).blob())
     const k = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
@@ -63,25 +64,38 @@ export async function exportNote(note: Note) {
   }
   const r = (n: number) => Math.round(n * 100) / 100
 
-  function drawStroke(page: PDFPage, stroke: Stroke) {
-    const edge = edgeOf(stroke)
-    if (!edge.length) return
+  async function drawStroke(page: PDFPage, stroke: Stroke) {
     const state = page.node.newExtGState('GS', out.context.obj({
       Type: 'ExtGState', ca: stroke.opacity ?? 1, BM: stroke.tool === 'marker' ? BlendMode.Multiply : BlendMode.Normal,
     }))
-    const middle = (i: number) => {
-      const [a, b] = [edge[i % edge.length], edge[(i + 1) % edge.length]]
-      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
-    }
-    let [x, y] = middle(0)
-    const path = [lib.moveTo(r(x), r(y))]
-    for (let i = 1; i <= edge.length; i++) {
-      const [cx, cy] = edge[i % edge.length], [nx, ny] = middle(i)
-      // PDF에는 2차 곡선이 없어 같은 모양의 3차 곡선으로 바꾼다.
-      path.push(lib.appendBezierCurve(r(x + (cx - x) * 2 / 3), r(y + (cy - y) * 2 / 3), r(nx + (cx - nx) * 2 / 3), r(ny + (cy - ny) * 2 / 3), r(nx), r(ny)))
-      ;[x, y] = [nx, ny]
-    }
-    page.pushOperators(lib.pushGraphicsState(), lib.setGraphicsState(state), color(stroke.color), ...path, lib.closePath(), lib.fill(), lib.popGraphicsState())
+    const path: PDFOperator[] = []
+    let [x, y] = [0, 0]
+    trace(stroke, {
+      moveTo(nx, ny) {
+        path.push(lib.moveTo(r(nx), r(ny)))
+        ;[x, y] = [nx, ny]
+      },
+      lineTo(nx, ny) { path.push(lib.lineTo(r(nx), r(ny))) },
+      quadraticCurveTo(cx, cy, nx, ny) {
+        // PDF에는 2차 곡선이 없어 같은 모양의 3차 곡선으로 바꾼다.
+        path.push(lib.appendBezierCurve(r(x + (cx - x) * 2 / 3), r(y + (cy - y) * 2 / 3), r(nx + (cx - nx) * 2 / 3), r(ny + (cy - ny) * 2 / 3), r(nx), r(ny)))
+        ;[x, y] = [nx, ny]
+      },
+      closePath() { path.push(lib.closePath()) },
+    })
+    if (!path.length) return
+    page.pushOperators(lib.pushGraphicsState(), lib.setGraphicsState(state), ...path)
+    if (stroke.kind === 'pencil') {
+      // 연필은 획 모양으로 오려 낸 자리에 결 무늬를 깐다.
+      if (!grains.has(stroke.color)) grains.set(stroke.color, out.embedPng(await png(grain(stroke.color))))
+      const image = await grains.get(stroke.color)!
+      page.pushOperators(lib.clip(), lib.endPath())
+      const box = bounds(stroke), margin = stroke.width
+      for (let ty = Math.floor((box.y - margin) / GRAIN) * GRAIN; ty < box.y + box.h + margin; ty += GRAIN) {
+        for (let tx = Math.floor((box.x - margin) / GRAIN) * GRAIN; tx < box.x + box.w + margin; tx += GRAIN) drawImage(page, image, tx, ty, GRAIN, GRAIN)
+      }
+    } else page.pushOperators(color(stroke.color), lib.fill())
+    page.pushOperators(lib.popGraphicsState())
   }
 
   function drawImage(page: PDFPage, image: PDFImage, x: number, y: number, w: number, h: number) {
@@ -120,7 +134,7 @@ export async function exportNote(note: Note) {
         } else if (item.tool === 'text') {
           const { image, x, y, w, h } = await embedText(item)
           drawImage(sheet, image, x, y, w, h)
-        } else drawStroke(sheet, item)
+        } else await drawStroke(sheet, item)
       }
       sheet.pushOperators(lib.popGraphicsState())
     }

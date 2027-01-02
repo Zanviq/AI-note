@@ -27,7 +27,7 @@
 
   /* 떠 있는 것. 그림자보다 얇은 테두리가 먼저다 */
   --high: 0 0 0 1px var(--ink), 0 8px 24px -6px #1213151f;
-  --halo: 0 0 0 1px var(--ink), 0 6px 20px -2px color-mix(in srgb, var(--glow) 55%, #0000), 0 18px 60px color-mix(in srgb, var(--glow) 60%, #0000);
+  --halo: 0 0 0 1px var(--ink), 0 4px 16px -2px color-mix(in srgb, var(--glow) 42%, #0000), 0 14px 48px color-mix(in srgb, var(--glow) 42%, #0000);
 
   --ease: cubic-bezier(.2, .8, .2, 1);      /* 나타나는 것 */
   --move: cubic-bezier(.5, .05, .15, 1);    /* 자리를 옮기는 것 */

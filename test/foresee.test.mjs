@@ -52,7 +52,8 @@ async function start(t, pages, gemini) {
   }
   const put = (pageId, blocks) => { for (const source of ['ink', 'pdf']) saveBlocks(ctx.db, 'n1', pageId, source, blocks.filter((b) => b.source === source)) }
   for (const id of ids) put(id, pages[id])
-  const idle = () => { const { waiting, running } = ctx.jobs.counts(); return waiting + running === 0 }
+  // 답변 엔진이 5초 뒤에 하는 색인(answer.index)은 기다리지 않는다.
+  const idle = () => ctx.db.prepare("SELECT count(*) AS n FROM jobs WHERE failed IS NULL AND kind <> 'answer.index'").get().n === 0
   return {
     ctx, call, send, put, calls,
     judged: () => calls.filter((c) => c.use === 'judge').length,

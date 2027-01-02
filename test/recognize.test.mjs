@@ -78,6 +78,19 @@ test('톡톡 두드린 점은 글자에 섞지 않고, 글에 찍은 점은 남�
   assert.deepEqual(ids.filter((id) => /^[tlc]/.test(id)).sort(), ['c1', 'c2', 'l'])
 })
 
+test('글 사이에 쓴 긴 화살표와 기호의 점은 글자로 남고, 밑줄은 표시로 남는다', () => {
+  const { box } = groupLines(strokes).lines[2]
+  const top = 2000, em = box.h, x = 100
+  const letter = (id, at, left) => pen(id, [[left, top], [left + em * 0.6, top], [left + em * 0.6, top + em * 0.8], [left, top + em * 0.8]], at)
+  const row = [letter('a', 1, x), letter('b', 200, x + em), letter('c', 1000, x + em * 5), letter('d', 1200, x + em * 6)]
+  const shaft = pen('shaft', [[x + em * 2, top + em * 0.4], [x + em * 4.6, top + em * 0.42]], 400)
+  const head = pen('head', [[x + em * 4.3, top + em * 0.2], [x + em * 4.62, top + em * 0.42], [x + em * 4.3, top + em * 0.65]], 600)
+  const ids = ({ lines }) => lines.map((l) => l.strokes.map((s) => s.id)).filter((l) => !/^s\d/.test(l[0]))
+  assert.deepEqual(ids(groupLines([...strokes, ...row, shaft, head])), [['a', 'b', 'shaft', 'head', 'c', 'd']])
+  const under = pen('under', [[x, top + em * 1.05], [x + em * 2, top + em * 1.05]], 1500)
+  assert.deepEqual(groupLines([...strokes, ...row, under]).marks.map((m) => m.id), ['under'])
+})
+
 test('분수는 한 줄로 읽는다', () => {
   const digit = (id, x, y, at) => pen(id, [[x, y], [x + 14, y], [x + 4, y + 26]], at)
   const { lines, marks } = groupLines([digit('a', 100, 100, 1), pen('bar', [[90, 134], [130, 134]], 2), digit('b', 101, 142, 3), digit('c', 150, 121, 4), digit('d', 172, 121, 5)])

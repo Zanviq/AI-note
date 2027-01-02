@@ -77,8 +77,8 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
     <div class="chat"><div class="earlier"></div><div class="asked"></div><div class="said" aria-live="polite"></div><div class="after"></div></div>
     <form class="composer"><input type="text" aria-label="이어서 물을 말" placeholder="이어서 물어보세요" maxlength="500" autocomplete="off"><button></button></form>`
   const chat = side.querySelector<HTMLElement>('.chat')!, composer = side.querySelector('form')!
-  /** 비서가 화면을 움직이는 동안 창 둘레에 흐르는 빛 */
-  const aura = Object.assign(document.createElement('div'), { className: 'aura', innerHTML: '<i></i><i></i><i></i><i></i>' })
+  /** 비서가 화면을 움직이는 동안 창 둘레에 켜지는 빛 */
+  const aura = Object.assign(document.createElement('div'), { className: 'aura', innerHTML: '<i></i><i></i><i></i>' })
   aura.setAttribute('aria-hidden', 'true')
   const closeButton = () => Object.assign(document.createElement('button'), { type: 'button', className: 'icon', ariaLabel: '답 닫기', innerHTML: icon('close'), onclick: close })
   bubble.querySelector('.grip')!.append(closeButton())
@@ -286,8 +286,9 @@ export function createTutor(source: Ways, changed: (busy: boolean) => void) {
   /** 비서가 화면을 쥐고 있을 때만 빛난다. 멈추거나 돌아오면 사라진다. */
   function glow() {
     const on = flying || (talk?.state === 'playing' && away && !clock.paused)
-    if (on && !aura.isConnected) {
-      document.body.append(aura)
+    const editor = desk?.el.closest('.editor')
+    if (on && editor && aura.parentElement !== editor) {
+      editor.append(aura) // 사이드바가 빛 위에 놓이게 같은 층에 둔다
       aura.offsetWidth // 처음에도 서서히 켜지게 한다
     }
     aura.classList.toggle('on', on)

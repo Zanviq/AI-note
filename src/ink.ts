@@ -7,7 +7,9 @@ export type Paper = 'line' | 'grid' | 'dot' | 'blank'
 export type Page = { id: string; h: number; pdf?: number }
 
 type Base = { id: string; page: string; at: number }
-export type Stroke = Base & { tool: 'pen' | 'marker'; color: string; width: number; opacity?: number; points: Point[] }
+/** 펜 종류. 없으면 pen은 볼펜, marker는 둥근 형광펜이다. */
+export type Kind = 'fountain' | 'brush' | 'felt' | 'pencil' | 'dash' | 'chisel'
+export type Stroke = Base & { tool: 'pen' | 'marker'; kind?: Kind; color: string; width: number; opacity?: number; points: Point[] }
 export type TextBox = Base & { tool: 'text'; x: number; y: number; w: number; size: number; color: string; text: string }
 export type Picture = Base & { tool: 'image'; x: number; y: number; w: number; h: number; file: string }
 export type Item = Stroke | TextBox | Picture
@@ -130,26 +132,155 @@ export function shifted(item: Item, { x, y, k, dx, dy }: Shift): Item {
 // ---- 그리기 ----
 const paths = new WeakMap<Stroke, Path2D>()
 
-/** 획의 윤곽 점. 이웃한 점의 가운데를 잇고 점을 조절점으로 쓰면 매끄러운 윤곽이 된다. */
-export const edgeOf = (stroke: Stroke) =>
-  getStroke(stroke.points, {
-    size: stroke.width,
-    thinning: stroke.tool === 'pen' ? 0.5 : 0,
-    streamline: 0.35,
-    simulatePressure: false,
-    last: true,
-  })
+/** 두 점뿐인 획(직선)은 필압이 이어지도록 사이를 채운다. */
+function filled(points: Point[]): Point[] {
+  if (points.length !== 2) return points
+  const [a, b] = points
+  return Array.from({ length: 9 }, (_, i) => a.map((n, k) => n + ((b[k] - n) * i) / 8) as Point)
+}
 
-function outline(stroke: Stroke) {
-  const edge = edgeOf(stroke)
-  const path = new Path2D()
-  edge.forEach(([x, y], i) => {
-    const [nx, ny] = edge[(i + 1) % edge.length]
-    if (i === 0) path.moveTo((x + nx) / 2, (y + ny) / 2)
-    else path.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2)
+const lengthOf = (points: Point[]) =>
+  points.reduce((sum, p, i) => sum + (i ? Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0), 0)
+
+/** 만년필: 비스듬한 펜촉(45도)이라 오른쪽 위로 그으면 가늘고 오른쪽 아래로 그으면 굵다. 필압 자리에 반지름 비율을 담는다. */
+function nibbed({ points, width }: Stroke): Point[] {
+  const list = filled(points)
+  const reach = width * 0.6
+  let from = 0
+  let wide: number | undefined
+  const ratios = list.map(([x, y], i) => {
+    // 바로 앞 점은 너무 가까워 방향이 흔들리므로 조금 떨어진 점과 견준다.
+    while (from + 1 < i && Math.hypot(x - list[from + 1][0], y - list[from + 1][1]) >= reach) from++
+    const dx = x - list[from][0], dy = y - list[from][1], length = Math.hypot(dx, dy)
+    if (length < reach) return wide
+    const now = Math.abs(dx + dy) / length / Math.SQRT2
+    wide = wide === undefined ? now : wide + (now - wide) * 0.35
+    return wide
   })
-  path.closePath()
-  return path
+  const first = ratios.find((r) => r !== undefined) ?? 0.6
+  return list.map(([x, y, p, ms], i) => [x, y, (0.2 + 0.45 * (ratios[i] ?? first)) * (0.6 + 0.8 * p), ms])
+}
+
+/** 점선: 굵기에 맞춘 길이로 끊는다. */
+function dashed({ points, width }: Stroke) {
+  const dashes: Point[][] = [[points[0]]]
+  let on = true
+  let left = width * 3
+  for (let i = 1; i < points.length; i++) {
+    let a = points[i - 1]
+    const b = points[i]
+    let rest = Math.hypot(b[0] - a[0], b[1] - a[1])
+    while (rest > left) {
+      a = a.map((n, k) => n + ((b[k] - n) * left) / rest) as Point
+      rest -= left
+      if (on) dashes.at(-1)!.push(a)
+      else dashes.push([a])
+      on = !on
+      left = width * (on ? 3 : 2.5)
+    }
+    left -= rest
+    if (on) dashes.at(-1)!.push(b)
+  }
+  return dashes
+}
+
+/** 점들을 감싸는 볼록한 다각형. 도는 방향이 늘 같아 여러 개를 겹쳐 칠해도 구멍이 나지 않는다. */
+function hull(spots: number[][]) {
+  const sorted = [...spots].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const half = (list: number[][]) => {
+    const out: number[][] = []
+    for (const p of list) {
+      while (out.length > 1) {
+        const [a, b] = out.slice(-2)
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break
+        out.pop()
+      }
+      out.push(p)
+    }
+    return out.slice(0, -1)
+  }
+  return [...half(sorted), ...half(sorted.reverse())]
+}
+
+/** 네모 형광펜: 세로로 긴 네모 촉이 지나간 자리. 가로로 그으면 양 끝이 반듯하다. */
+function swept({ points, width }: Stroke) {
+  const h = width / 2, w = width / 8
+  let [x, y] = points[0]
+  const nibs = points.map((p, i) => {
+    const k = i === points.length - 1 ? 1 : 0.65
+    x += (p[0] - x) * k
+    y += (p[1] - y) * k
+    return [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]]
+  })
+  return nibs.length === 1 ? [hull(nibs[0])] : nibs.slice(1).map((nib, i) => hull([...nibs[i], ...nib]))
+}
+
+/** 획을 칠할 윤곽들. 하나로 합쳐 칠한다. */
+export function edgesOf(stroke: Stroke): number[][][] {
+  const { kind, points, width } = stroke
+  const edge = (list: Point[], thinning: number, more = {}) =>
+    getStroke(list, { size: width, thinning, streamline: 0.35, simulatePressure: false, last: true, ...more })
+  if (kind === 'chisel') return swept(stroke)
+  if (kind === 'dash') return dashed(stroke).map((dash) => edge(dash, 0))
+  if (kind === 'felt' || stroke.tool === 'marker') return [edge(points, 0)]
+  if (kind === 'fountain') return [edge(nibbed(stroke), 1)]
+  if (kind === 'pencil') return [edge(filled(points), 0.3)]
+  if (kind === 'brush') {
+    const length = lengthOf(points), [a, b] = [points[0], points.at(-1)!]
+    // 반듯하게 닫힌 도형은 이음매가 벌어지지 않게 끝을 뾰족하게 하지 않는다.
+    const open = length > width && Math.hypot(a[0] - b[0], a[1] - b[1]) > width / 2
+    const list = filled(points).map(([x, y, p, ms]): Point => [x, y, 0.08 + 0.72 * p ** 1.2, ms])
+    return [edge(list, 1, open ? { end: { taper: Math.min(width * 4, length * 0.35) } } : {})]
+  }
+  return [edge(points, 0.5)]
+}
+
+type Pencil = Pick<Path2D, 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'closePath'>
+
+/** 윤곽을 path에 옮긴다. 이웃한 점의 가운데를 잇고 점을 조절점으로 쓰면 매끄러운 윤곽이 된다. */
+export function trace(stroke: Stroke, path: Pencil) {
+  for (const edge of edgesOf(stroke)) {
+    if (!edge.length) continue
+    if (stroke.kind === 'chisel') {
+      edge.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)))
+    } else {
+      const middle = (i: number) => {
+        const a = edge[i % edge.length], b = edge[(i + 1) % edge.length]
+        return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const
+      }
+      path.moveTo(...middle(0))
+      for (let i = 1; i <= edge.length; i++) path.quadraticCurveTo(edge[i % edge.length][0], edge[i % edge.length][1], ...middle(i))
+    }
+    path.closePath()
+  }
+}
+
+/** 연필 결 무늬 한 장이 덮는 쪽 좌표 크기 */
+export const GRAIN = 96
+const GRAIN_PX = 256
+const grains = new Map<string, HTMLCanvasElement>()
+
+/** 종이 결에 흑연이 드문드문 묻은 무늬. 이어 붙여도 티가 나지 않게 가장자리를 맞춘다. */
+export function grain(color: string) {
+  let canvas = grains.get(color)
+  if (canvas) return canvas
+  canvas = Object.assign(document.createElement('canvas'), { width: GRAIN_PX, height: GRAIN_PX })
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, GRAIN_PX, GRAIN_PX)
+  const image = ctx.getImageData(0, 0, GRAIN_PX, GRAIN_PX)
+  let seed = 7
+  const noise = Float32Array.from({ length: GRAIN_PX ** 2 }, () => (seed = (seed * 48271) % 2147483647) / 2147483647)
+  const at = (x: number, y: number) => noise[((y + GRAIN_PX) % GRAIN_PX) * GRAIN_PX + ((x + GRAIN_PX) % GRAIN_PX)]
+  for (let y = 0; y < GRAIN_PX; y++) for (let x = 0; x < GRAIN_PX; x++) {
+    const rough = (at(x, y) * 2 + at(x + 1, y) + at(x - 1, y) + at(x, y + 1) + at(x, y - 1)) / 6
+    image.data[(y * GRAIN_PX + x) * 4 + 3] = 255 * Math.max(0.25, Math.min(1, (rough - 0.2) * 2.6))
+  }
+  ctx.putImageData(image, 0, 0)
+  // 색을 직접 고르는 동안 색마다 쌓이지 않게 한다.
+  if (grains.size >= 24) grains.clear()
+  grains.set(color, canvas)
+  return canvas
 }
 
 const pictures = new Map<string, HTMLImageElement>()
@@ -184,12 +315,18 @@ export function drawItem(ctx: CanvasRenderingContext2D, item: Item, cache = true
   }
   let path = cache ? paths.get(item) : undefined
   if (!path) {
-    path = outline(item)
+    path = new Path2D()
+    trace(item, path)
     if (cache) paths.set(item, path)
   }
   ctx.save()
   if (item.tool === 'marker') ctx.globalCompositeOperation = 'multiply'
   ctx.globalAlpha = item.opacity ?? 1
+  if (item.kind === 'pencil') {
+    const pattern = ctx.createPattern(grain(item.color), 'repeat')!
+    pattern.setTransform(new DOMMatrix().scale(GRAIN / GRAIN_PX))
+    ctx.fillStyle = pattern
+  }
   ctx.fill(path)
   ctx.restore()
 }

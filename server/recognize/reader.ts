@@ -22,7 +22,7 @@ const open = () => (tools ??= (async () => {
     const options: InferenceSession.SessionOptions = { intraOpNumThreads: 2, interOpNumThreads: 1, logSeverityLevel: 3 }
     const [rec, det] = await Promise.all(['korean-rec.onnx', 'text-det.onnx'].map((name) => ort.InferenceSession.create(join(dir, name), options)))
     // 사전의 첫 줄은 비어 있어, 줄 번호가 그대로 모델의 번호다(0번은 CTC blank). 사전 밖의 마지막 번호는 띄어쓰기다.
-    return { ort, rec, det, letters: readFileSync(join(dir, 'korean-dict.txt'), 'utf8').split('\n') }
+    return { ort, rec, det, letters: readFileSync(join(dir, 'korean-dict.txt'), 'utf8').split(/\r?\n/) }
   } catch (error) {
     console.error('기기 안의 글자 인식을 켜지 못해 Gemini로만 읽는다:', error)
   }

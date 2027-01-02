@@ -172,6 +172,7 @@ function createEngine(ctx: Ctx) {
     // 물음이나 풀이는 줄 전체를 묻는 것으로 본다. 그 밖의 줄에서는 어느 낱말을 눌렀는지도 알린다.
     const word = ask.at && target.filter((b) => b.role !== 'question' && b.role !== 'solution').flatMap((b) => b.words ?? [])
       .find(({ box: b }) => ask.at!.x >= b.x && ask.at!.x <= b.x + b.w && ask.at!.y >= b.y - 10 && ask.at!.y <= b.y + b.h + 10)?.text
+    const bare = !typed && !target.some((b) => b.role === 'question') && !/[?？]|뭐|뭘|무슨|무엇|읽어|썼|적혀/.test(picked)
     const before = talks(ctx, ask.followUpOf, 4).map((talk) => ({
       question: talk.ask.text || library.blocks(talk.ask.region.noteId, talk.ask.region.pageId).filter((b) => talk.ask.blockIds.includes(b.id)).map((b) => b.text).join(' '),
       answer: textOf(talk.steps).slice(0, 1200),
@@ -228,7 +229,7 @@ function createEngine(ctx: Ctx) {
     for (let round = 0; ; round++) {
       const last = round >= SEARCHES
       const view = sheet({
-        asked, target, around, question: context, word, passages: [...passages.values()], contents, before,
+        asked, target, around, question: context, word, bare, passages: [...passages.values()], contents, before,
         related: history.related(question), struggles: history.struggles(), last,
       })
       for (const block of view.lines.values()) reads.set(keyOf(block), { noteId: block.noteId, pageId: block.pageId })
@@ -263,10 +264,16 @@ function createEngine(ctx: Ctx) {
             lacks = line.lacks === '까닭' && /왜|까닭|이유|때문/.test(question) ? '자료에는 이 사실만 있고 까닭은 없어요.' : line.lacks === '방법' ? '자료에는 이 사실만 있고 방법은 없어요.' : '자료에는 여기까지만 있고 나머지는 없어요.'
           }
           where = line.where === 'sidebar' ? 'sidebar' : 'bubble'
+          // 적힌 글을 묻는 것이면 자료에 있고 없음을 따지지 않는다.
+          if (outcome.intent === 'read') { outcome.found = 'yes'; lacks = '' }
           if (outcome.found === 'no') yield say('내 자료에는 이 내용이 없어요.')
           if (line.intent || line.found) continue
         }
-        if (typeof line.show === 'string') {
+        if (outcome.intent === 'read') {
+          // 그 글은 눈앞에 있으므로 짚거나 여백에 옮겨 쓰지 않는다.
+          const text = clean(line.say)
+          if (text && !repeats(text, said)) yield say(text)
+        } else if (typeof line.show === 'string') {
           if (outcome.found === 'no') continue
           const spots = locate(view.lines.get(line.show.match(/L\d+/)?.[0] ?? ''), typeof line.quote === 'string' ? line.quote : '', lines)
             .filter(({ block }) => word || !target.includes(block))
@@ -304,7 +311,7 @@ function createEngine(ctx: Ctx) {
       take(more.search.length ? search(more.search, { near: noteId, limit: PASSAGES }) : [], limit)
     }
 
-    if (!marks && planned && !(word && outcome.dropped.length) && outcome.found !== 'no') {
+    if (!marks && planned && outcome.intent !== 'read' && !(word && outcome.dropped.length) && outcome.found !== 'no') {
       // 근거를 짚지 않았거나 모두 걸러진 것. 가장 알맞다고 나온 줄이 뚜렷할 때만 대신 짚는다.
       // 낱말을 눌렀는데 걸러진 것이 있으면 비슷한 옆 줄을 짚기 쉬우므로 그만둔다.
       const scores = await within(1200, rated)
@@ -319,8 +326,14 @@ function createEngine(ctx: Ctx) {
         outcome.confidence = best.score
       } else if (outcome.found === 'yes') outcome.found = 'partial'
     }
-    if (word && !marks && outcome.found === 'yes') outcome.found = 'partial'
+    if (word && !marks && outcome.intent !== 'read' && outcome.found === 'yes') outcome.found = 'partial'
     if (lacks && !marks && said.length) yield say('자료에서 확실한 근거는 찾지 못했어요.')
+    if (!said.length && outcome.intent === 'read') {
+      // 모델이 말을 빼먹어도 읽은 글은 이미 있다.
+      const seen = (typed && target.length ? target : own.filter((b) => !target.includes(b))).map((b) => b.text).join(', ').slice(0, 300)
+      const code = seen.charCodeAt(seen.length - 1) - 0xac00
+      yield say(seen ? `'${seen}'${code >= 0 && code < 11172 && code % 28 === 0 ? '라고' : '이라고'} 적혀 있어요.` : '이 쪽에서 읽은 글이 없어요.')
+    }
     if (!said.length && marks) yield say('여기에 적혀 있어요.')
     if (!said.length && !adds.length) {
       outcome.found = outcome.dropped.length ? 'no' : 'failed'

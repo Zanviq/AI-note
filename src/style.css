@@ -203,6 +203,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .paper { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .paper canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .paper canvas:nth-child(2) { cursor: crosshair; }
+.paper.asking canvas:nth-child(2) { cursor: help; }
 .paper textarea { position: absolute; padding: 0; border: 0; outline: 2px solid var(--a); outline-offset: 6px; border-radius: 2px; background: #ffffffb3; caret-color: var(--a); resize: none; overflow: hidden; word-break: normal; overflow-wrap: anywhere; }
 .toolbar { position: absolute; top: 8px; left: 50%; translate: -50%; display: flex; align-items: center; gap: 2px; width: max-content; max-width: calc(100% - 20px); height: 64px; padding: 0 10px; border-radius: 16px; background: var(--surface); box-shadow: var(--high); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: none; -webkit-user-select: none; }
 .toolbar i { flex: none; width: 1px; height: 24px; margin: 0 8px; background: var(--line); }
@@ -212,6 +213,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .pen[aria-pressed=true] .nib { --c: var(--b); translate: 0 -11px; }
 .toolbar .icon[aria-pressed=true] { background: var(--fill); color: var(--ink); }
 .toolbar .icon[aria-pressed=true] :is(.f, .s) { fill: var(--b); }
+.toolbar .ask-tool { flex: none; display: flex; align-items: center; width: auto; gap: 6px; height: 46px; margin-right: 6px; padding: 0 12px 0 10px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
 .toolbar :focus-visible { outline-offset: -2px; }
 .foresee button { position: absolute; left: -14px; top: -22px; display: grid; place-items: center; width: 28px; height: 44px; }
 .foresee button::after { content: ''; width: 12px; height: 12px; border: 2px solid var(--a); border-radius: 50%; background: var(--b); animation: open .18s var(--ease); }
@@ -240,19 +242,19 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .tutor-sum { position: absolute; left: 0; top: 0; width: max-content; line-height: 1.3; white-space: nowrap; }
 .tutor-sum.flow { white-space: normal; }
 .tutor-sum .katex { font-size: 1.1em; }
-/* AI 영역. 종이와 뚜렷이 갈리도록 여기서만 어두운 판과 흐르는 빛을 쓴다. 색 이름을 바꿔 끼우므로 안쪽 규칙은 그대로다. */
-.bubble, .panel.tutor, .tour {
-  --surface: #11131b; --ink: #eef0f8; --muted: #a4aac0; --line: #ffffff1a; --press: #ffffff14; --a: #eef0f8; --t: #a9bbff;
-  --glow: linear-gradient(115deg, #4f74ff, #9b7bff 34%, #46d5ff 68%, #4f74ff);
+/* AI 영역. 먹색 판에 밝은 글자, 빛은 노랑 하나. 색 이름을 바꿔 끼우므로 안쪽 규칙은 그대로다. */
+.bubble, .panel.tutor, .tour, .hint {
+  --surface: #1a1b1f; --raised: #292a30; --ink: #f4f4f1; --muted: #a8a9ae; --line: #ffffff1f; --press: #ffffff14; --a: #f4f4f1; --t: #f4f4f1;
+  --edge: inset 0 0 0 1px #ffffff12, inset 0 1px 0 #ffffff24; --lift: 0 12px 28px -6px #0000003d, 0 2px 6px #00000026;
   color: var(--ink);
 }
-.orb { flex: none; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #fff, #8fe3ff 22%, #4f74ff 56%, #8a5cff 88%); box-shadow: 0 0 10px #5b83ffb3; }
-.bubble { position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(360px, calc(100% - 20px)); border: 1.5px solid #0000; border-radius: 20px; background: linear-gradient(var(--surface) 0 0) padding-box, var(--glow) border-box; box-shadow: 0 10px 30px #3a5cff38, 0 3px 10px #0000002e; word-break: keep-all; overflow-wrap: anywhere; transition: opacity .12s; }
-.bubble::before { content: ''; position: absolute; width: 14px; height: 14px; rotate: 45deg; background: var(--surface); border: 0 solid #6a83ff; }
-.bubble[data-side=below]::before { top: -8.5px; left: calc(var(--tail) - 8px); border-width: 1.5px 0 0 1.5px; border-top-left-radius: 4px; }
-.bubble[data-side=above]::before { bottom: -8.5px; left: calc(var(--tail) - 8px); border-width: 0 1.5px 1.5px 0; border-bottom-right-radius: 4px; }
-.bubble[data-side=right]::before { left: -8.5px; top: calc(var(--tail-y) - 8px); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 4px; }
-.bubble[data-side=left]::before { right: -8.5px; top: calc(var(--tail-y) - 8px); border-width: 1.5px 1.5px 0 0; border-top-right-radius: 4px; }
+.orb { flex: none; width: 10px; height: 10px; margin: 4px; border-radius: 50%; background: var(--b); box-shadow: 0 0 0 4px #ffdf3d2e, 0 0 12px 2px #ffdf3d66; }
+.bubble { position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(360px, calc(100% - 20px)); border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); word-break: keep-all; overflow-wrap: anywhere; transition: opacity .12s; }
+.bubble::before { content: ''; position: absolute; width: 14px; height: 14px; rotate: 45deg; background: var(--surface); }
+.bubble[data-side=below]::before { top: -6px; left: calc(var(--tail) - 8px); border-top-left-radius: 4px; }
+.bubble[data-side=above]::before { bottom: -6px; left: calc(var(--tail) - 8px); border-bottom-right-radius: 4px; }
+.bubble[data-side=right]::before { left: -6px; top: calc(var(--tail-y) - 8px); border-bottom-left-radius: 4px; }
+.bubble[data-side=left]::before { right: -6px; top: calc(var(--tail-y) - 8px); border-top-right-radius: 4px; }
 .bubble[data-side=over]::before { display: none; }
 .bubble.mute { opacity: 0; pointer-events: none; }
 .bubble.faint { opacity: .2; }
@@ -274,48 +276,42 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .said:has(.part:not([hidden])) + .after .think { min-height: 24px; padding-bottom: 10px; }
 .oops { padding: 11px 26px 4px 0; font-weight: 550; }
 .sources { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
-.sources button { min-height: 36px; max-width: 100%; padding: 0 14px; border-radius: 18px; background: #7f9bff24; color: var(--t); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sources button { min-height: 36px; max-width: 100%; padding: 0 14px; border-radius: 10px; background: var(--raised); color: var(--t); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; margin: 0 -10px; padding-bottom: 4px; font-size: 14px; }
 .acts button { min-height: 44px; padding: 0 10px; border-radius: 9px; color: var(--muted); font-weight: 600; }
 .acts span { padding: 0 10px; color: var(--muted); }
-.acts .primary { min-height: 44px; margin: 6px 0 10px 10px; padding: 0 16px; border-radius: 22px; background: var(--ink); color: #11131b; font-weight: 650; }
-.composer { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 4px 0 18px; border: 1.5px solid #0000; border-radius: 26px; background: linear-gradient(#1c1f2b 0 0) padding-box, linear-gradient(#ffffff2e 0 0) border-box; }
-.composer:focus-within { background: linear-gradient(#1c1f2b 0 0) padding-box, var(--glow) border-box; }
+.acts .primary { min-height: 44px; margin: 6px 0 10px 10px; padding: 0 16px; border-radius: 11px; background: var(--b); color: #1a1b1f; font-weight: 650; }
+.composer { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 4px 0 18px; border: 1px solid var(--line); border-radius: 15px; background: var(--raised); transition: border-color .15s; }
+.composer:focus-within { border-color: var(--b); }
 .composer input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; font-size: 16px; }
 .composer input::placeholder { color: var(--muted); opacity: 1; }
-.composer button { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 50%; background: var(--ink); color: #11131b; }
+.composer button { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 11px; background: var(--ink); color: #1a1b1f; }
 .halt svg, .composer [aria-label=중단하기] svg { width: 15px; fill: currentColor; }
 .after .composer { margin: 2px -4px 14px; }
-.tour { position: absolute; z-index: 3; left: 50%; bottom: 16px; translate: -50%; display: flex; align-items: center; gap: 2px; padding: 5px; border: 1.5px solid #0000; border-radius: 30px; background: linear-gradient(var(--surface) 0 0) padding-box, var(--glow) border-box; box-shadow: 0 10px 30px #3a5cff38, 0 3px 10px #0000002e; white-space: nowrap; }
-.tour button { min-height: 46px; padding: 0 15px; border-radius: 23px; font-weight: 600; }
+.tour { position: absolute; z-index: 3; left: 50%; bottom: 16px; translate: -50%; display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 16px; background: var(--surface); box-shadow: var(--edge), var(--lift); white-space: nowrap; }
+.hint { position: absolute; z-index: 3; left: 50%; top: 84px; translate: -50%; width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 11px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--edge), var(--lift); color: var(--ink); font-weight: 600; text-align: center; pointer-events: none; animation: open .18s var(--ease); }
+.tour button { min-height: 46px; padding: 0 15px; border-radius: 11px; font-weight: 600; }
 .tour .icon { width: 46px; padding: 0; color: var(--muted); }
-.tour .primary { background: var(--ink); color: #11131b; }
-.tour .halt { display: flex; align-items: center; gap: 7px; background: #ffffff1f; }
-.panel.tutor { display: flex; flex-direction: column; width: min(380px, 44%); border-radius: 22px; background: radial-gradient(120% 220px at 50% -60px, #3d5cff47, #0000), var(--surface); overflow: hidden; }
+.tour .primary { background: var(--b); color: #1a1b1f; }
+.tour .halt { display: flex; align-items: center; gap: 7px; background: var(--raised); }
+.panel.tutor { position: relative; z-index: 4; display: flex; flex-direction: column; width: min(380px, 44%); border-radius: 16px; background: var(--surface); box-shadow: var(--edge); overflow: hidden; }
 .tutor header { gap: 10px; padding: 12px 8px 8px 20px; background: none; }
 .chat { flex: 1; min-height: 0; padding: 4px 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #ffffff40 #0000; }
 .chat .after { padding: 0; }
 .chat .said { padding-bottom: 12px; }
 .chat .part + .part { margin-top: 10px; }
-.ask { width: fit-content; max-width: 86%; margin: 10px 0 14px auto; padding: 9px 15px; border-radius: 20px 20px 6px 20px; background: #2a2f42; }
+.ask { width: fit-content; max-width: 86%; margin: 10px 0 14px auto; padding: 9px 15px; border-radius: 14px 14px 4px 14px; background: var(--raised); }
 .ask.clip { padding: 4px 8px; background: #fff; }
 .ask img { display: block; max-width: 100%; max-height: 120px; }
 .tutor > .composer { flex: none; margin: 0 12px 12px; }
 
-/* 비서가 화면을 움직이는 동안 창 둘레를 도는 빛. 긴 띠를 밀기만 하므로 필기와 이동을 늦추지 않는다. */
-.aura { position: fixed; z-index: 30; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .45s, visibility 0s .45s; }
-.aura.on { opacity: 1; visibility: visible; transition: opacity .3s; }
-.aura i { position: absolute; overflow: hidden; }
-.aura i::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(var(--to), #4f74ff 0, #9b7bff 300px, #ff8fd0 480px, #46d5ff 800px, #4f74ff 1200px); }
-.aura i:nth-child(odd) { --to: 90deg; left: 0; right: 0; height: min(30px, 5vw); }
-.aura i:nth-child(even) { --to: 180deg; top: 0; bottom: 0; width: min(30px, 5vw); }
-.aura i:nth-child(odd)::before { left: -1200px; right: -1200px; }
-.aura i:nth-child(even)::before { top: -1200px; bottom: -1200px; }
-.aura i:nth-child(1) { top: 0; --in: to bottom; --x: 1200px; }
-.aura i:nth-child(2) { right: 0; --in: to left; --y: 1200px; }
-.aura i:nth-child(3) { bottom: 0; --in: to top; --x: -1200px; }
-.aura i:nth-child(4) { left: 0; --in: to right; --y: -1200px; }
-.aura i { -webkit-mask: linear-gradient(var(--in), #000 0 4px, #0009 5px, #0000); mask: linear-gradient(var(--in), #000 0 4px, #0009 5px, #0000); }
+/* 비서가 화면을 움직이는 동안 창 둘레에 켜지는 노란 빛. 첫 겹은 늘 켜져 있고, 나머지 두 겹은 서로 마주 보는 모서리에서 번갈아 밝아진다.
+   투명도만 바꾸므로 필기와 이동을 늦추지 않는다. */
+.aura { position: fixed; z-index: 3; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
+.aura.on { opacity: 1; visibility: visible; transition: opacity .5s; }
+.aura i { position: absolute; inset: 3px; border-radius: 13px; box-shadow: 0 0 0 20px var(--b), inset 0 0 10px #ffe14dcc; }
+.aura i + i { --from: 125deg; box-shadow: inset 0 0 28px 3px #ffe14de6; -webkit-mask: linear-gradient(var(--from), #000, #0000 48%); mask: linear-gradient(var(--from), #000, #0000 48%); opacity: .5; }
+.aura i + i + i { --from: -55deg; }
 
 .book { position: absolute; z-index: 2; inset: 0; background: color-mix(in oklab, var(--bg), var(--a) 12%); box-shadow: -8px 0 24px #0003; }
 .book header { position: absolute; z-index: 4; top: 12px; left: 50%; translate: -50%; display: flex; align-items: center; max-width: calc(100% - 24px); padding: 4px 6px 4px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--high); }
@@ -339,16 +335,23 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   @keyframes open { from { opacity: 0; scale: .96; } }
   .part:not(.still) span[style] { animation: word .2s calc(var(--i) * 26ms) both; }
   .held .part span[style] { animation-play-state: paused; }
-  @keyframes word { from { opacity: 0; color: #6fd6ff; } }
+  @keyframes word { from { opacity: 0; color: var(--b); } }
   .think .orb { animation: orb 1.3s ease-in-out infinite; }
   @keyframes orb { 50% { scale: .72; opacity: .7; } }
-  .aura.on i::before { animation: aura 7s linear infinite; }
-  @keyframes aura { to { translate: var(--x, 0) var(--y, 0); } }
+  .aura.on i + i { animation: aura 5s ease-in-out infinite alternate; }
+  .aura.on i + i + i { animation-direction: alternate-reverse; }
+  @keyframes aura { from { opacity: 0; } to { opacity: 1; } }
   .book { animation: book .26s var(--ease); }
   .book.away { translate: 100%; transition: translate .2s ease-in; }
   @keyframes book { from { translate: 100%; } }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* 세운 태블릿에서도 올가미까지 한 줄에 들어오게 한다. */
+@media (max-width: 900px) {
+  .pen { width: 38px; }
+  .toolbar { gap: 1px; }
+  .toolbar i { margin: 0 4px; }
+}
 @media (max-width: 760px) {
   .library { display: block; }
   .search { order: 1; width: 100%; margin: 4px 0 0; }
@@ -365,9 +368,10 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   .make { gap: 8px; padding-bottom: 20px; }
   .make button { flex-direction: column; justify-content: center; gap: 6px; min-height: 96px; padding: 0 4px; border-radius: 14px; font-size: 13px; text-align: center; }
   .folders { gap: 8px; }
+  .toolbar .ask-tool { font-size: 0; gap: 0; padding: 0 13px; }
   .toolbar { left: 8px; right: 8px; translate: none; width: auto; max-width: none; }
   .bar { --side: 2px; }
   .tabs { margin: 0; }
   .panel { position: absolute; inset: 0 0 0 auto; box-shadow: var(--high); }
-  .panel.tutor { z-index: 4; inset: auto 0 0; width: auto; height: 46%; margin: 0; border-radius: 22px 22px 0 0; }
+  .panel.tutor { position: absolute; inset: auto 0 0; width: auto; height: 46%; margin: 0; border-radius: 16px 16px 0 0; }
 }

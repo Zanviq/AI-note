@@ -33,7 +33,9 @@ export function placeBubble(area: Box, target: Box, size: Size, cover: (box: Box
     const slid = side === 'above' || side === 'below' ? spot.y !== kept.y : spot.x !== kept.x
     if (slid) continue
     const hand = pen && (side === 'right' || (side === 'below' && align > 0)) ? 60 : 0
-    const score = cover({ ...kept, ...size }) * 320 + hand + Math.hypot(spot.x - kept.x, spot.y - kept.y) * 0.3
+    const hidden = cover({ ...kept, ...size })
+    // 손에 조금 가리는 것보다 남의 글을 덮는 것이 더 나쁘다.
+    const score = (hidden > 0.01 ? 60 + hidden * 500 : 0) + hand + Math.hypot(spot.x - kept.x, spot.y - kept.y) * 0.3
       + { below: 0, above: 12, right: 30, left: 45 }[side] + align * 6
     if (!best || score < best.score) best = { ...kept, side, align, score }
   }

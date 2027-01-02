@@ -15,7 +15,8 @@ export function tex(source: string, display = false) {
   let html = made.get(key)
   if (html) return html
   if (!katex) return `<code>${esc(source)}</code>`
-  html = katex.renderToString(source, { throwOnError: false, displayMode: display, output: 'html' })
+  html = katex.renderToString(`\\displaystyle ${source}`, // 글 속의 분수도 읽을 만한 크기로 그린다
+    { throwOnError: false, displayMode: display, output: 'html' })
   if (made.size > 300) made.clear()
   made.set(key, html)
   return html

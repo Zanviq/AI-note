@@ -5,7 +5,7 @@ import { createFeed } from '../src/tutor/feed.ts'
 import { markStrokes } from '../src/tutor/marks.ts'
 import { placeBubble, revealView } from '../src/tutor/place.ts'
 import { SCAN_W, freeSpot, inkIn, isDark, lineAt, scanOf, snug, whole } from '../src/tutor/scan.ts'
-import { readStep } from '../src/tutor/script.ts'
+import { lookingTime, readStep, readingTime } from '../src/tutor/script.ts'
 import { createTaps } from '../src/tutor/taps.ts'
 
 /** 펜의 움직임을 흉내 낸다. 글은 x 0~100에 있다. */
@@ -211,4 +211,17 @@ test('시계는 멈추고, 건너뛰고, 한 번에 끝낸다', async () => {
   clock.rush()
   await gate
   await clock.tween(60_000)
+})
+
+test('바로 위 필기를 덮느니 비어 있는 옆에 놓는다', () => {
+  const area = { x: 10, y: 82, w: 1160, h: 640 }, line = { x: 60, y: 660, w: 400, h: 40 }
+  // 화면 맨 아래의 질문. 바로 윗줄에는 글이 성기게 있다.
+  const above = (b) => (b.y < 640 && b.x < 460 ? 0.05 : 0)
+  for (const pen of [false, true]) assert.equal(placeBubble(area, line, { w: 300, h: 60 }, above, pen).side, 'right')
+})
+
+test('수식 명령은 읽을 글자로 세지 않고, 긴 줄은 더 오래 보여 준다', () => {
+  assert.equal(readingTime('$6\\,\\text{N}\\cdot\\text{s}$'), readingTime('6 N s'))
+  assert.ok(lookingTime({ w: 620, h: 28 }) > 1200)
+  assert.ok(lookingTime({ w: 90, h: 28 }) < 800)
 })

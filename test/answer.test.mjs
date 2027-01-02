@@ -190,6 +190,14 @@ test('옮겨 적은 글자의 자리를 찾는다', () => {
   assert.ok(box.x > line.box.x && box.x + box.w < line.box.x + line.box.w)
 })
 
+test('여러 줄에 걸친 문장은 뒷줄의 번호를 대도 찾는다', () => {
+  const page = ['식물은 양분을 만든다. 이처럼 빛을', '이용하는 과정을 광합성이라고 한다.', '다음 문장'].map((text, i) => ({ ...lines('bio/3/')[0], id: `m${i}`, text, words: undefined }))
+  const ids = (claimed, quote) => locate(page[claimed], quote, page).map((s) => s.block.id)
+  assert.deepEqual(ids(1, '이처럼 빛을 이용하는 과정을 광합성이라고 한다'), ['m0', 'm1'])
+  assert.deepEqual(ids(0, '이처럼 빛을 이용하는 과정을'), ['m0', 'm1'])
+  assert.deepEqual(ids(2, '이처럼 빛을 이용하는 과정을'), [])
+})
+
 test('빈자리가 없으면 쓰지 않는다', () => {
   const near = { x: 100, y: 300, w: 300, h: 40 }
   const box = findSpace('짧은 글', near, 1414, [])
@@ -223,7 +231,7 @@ test('짚으며 같은 말을 되풀이하지 않고, 낱말을 눌렀으면 그
 
 test('일부만 있으면 답부터 말하고, 없는 것은 정해진 말로 알린다', async (t) => {
   const app = start(t, [[{ ...plan, found: 'partial', lacks: '까닭' }, { say: '안쪽도 변하기 때문이에요. 까닭만 자료에 있어요.' }, { show: '<<합성함수의 미분>>', quote: '안쪽 미분을 곱한다', style: 'underline', say: '까닭만 나와 있어요.' }]])
-  const { steps, kinds } = await app.ask('calc/7/(3x²-1)^5')
+  const { steps, kinds } = await app.ask('calc/7', { text: '왜 안쪽도 미분해?' })
   assert.equal(kinds, 'say go say mark back')
   assert.deepEqual([steps[0].text, steps[2].text], ['안쪽도 변하기 때문이에요.', '자료에는 이 사실만 있고 까닭은 없어요.'])
 })

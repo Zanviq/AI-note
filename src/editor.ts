@@ -10,6 +10,7 @@ import {
 import { foreseeSettings } from './foresee/index.ts'
 import { MOVE, between, calm, glide as glideOf, leave } from './motion.ts'
 import { openPdf, type Pdf } from './pdf.ts'
+import { list, onLeave, recent, remember } from './seen.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
 import { token } from './tokens.ts'
@@ -60,7 +61,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   root.innerHTML = `
     <div class="editor">
       <header class="bar">
-        <a class="icon" href="#${note.folderId ? `folder/${note.folderId}` : ''}" aria-label="문서 목록으로">${icon('back')}</a>
+        <a class="icon" href="#${list.place}" aria-label="문서 목록으로">${icon('back')}</a>
         <nav class="tabs" aria-label="열린 문서"></nav>
         <button type="button" class="icon" data-do="undo" aria-label="실행 취소" title="실행 취소">${icon('undo')}</button>
         <button type="button" class="icon" data-do="redo" aria-label="다시 실행" title="다시 실행">${icon('redo')}</button>
@@ -950,7 +951,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     settle()
     const was = size.w ? { view, fit: fitScale(size) } : places.get(note.id)
     const fit = fitScale(next)
-    if (!was) view = { x: 0, y: HEAD, s: fit }
+    if (!was) {
+      const spot = recent().find((seen) => seen.id === note.id), page = note.pages.findIndex((p) => p.id === spot?.pageId)
+      view = { x: 0, y: page < 0 ? HEAD : next.h / 2 - (tops[page] + spot!.y) * fit, s: fit }
+    }
     else {
       // 폭이 바뀌면 배율을 맞추되, 보던 줄은 그대로 둔다.
       const k = fit / was.fit
@@ -1002,6 +1006,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   function stopSliding() { for (const job of sliding.splice(0)) job.cancel() }
   paper.addEventListener('pointerdown', stopSliding, true)
   resize.observe(paper)
+  const left = onLeave(() => {
+    const page = here(), at = landing ?? view
+    if (size.w) remember(note.id, { pageId: note.pages[page].id, y: Math.round((size.h / 2 - at.y) / at.s - tops[page]) })
+  })
   showHistory()
   drawTabs()
 
@@ -1011,6 +1019,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     tutor.close()
     closed = true
     settle()
+    left()
     if (size.w) places.set(note.id, { view, fit: fitScale(size) })
     bar.close()
     pdf?.close()

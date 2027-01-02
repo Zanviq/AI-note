@@ -5,7 +5,7 @@ import { createFeed } from '../src/tutor/feed.ts'
 import { markStrokes } from '../src/tutor/marks.ts'
 import { placeBubble, revealView } from '../src/tutor/place.ts'
 import { SCAN_W, freeSpot, inkIn, isDark, lineAt, scanOf, snug, whole } from '../src/tutor/scan.ts'
-import { lookingTime, readStep, readingTime } from '../src/tutor/script.ts'
+import { lookingTime, readStep, readingTime, writingTime } from '../src/tutor/script.ts'
 import { createTaps } from '../src/tutor/taps.ts'
 
 /** 펜의 움직임을 흉내 낸다. 글은 x 0~100에 있다. */
@@ -220,8 +220,20 @@ test('바로 위 필기를 덮느니 비어 있는 옆에 놓는다', () => {
   for (const pen of [false, true]) assert.equal(placeBubble(area, line, { w: 300, h: 60 }, above, pen).side, 'right')
 })
 
+test('글 바로 옆이 모두 차 있으면 조금 떨어진 빈 곳에 놓는다', () => {
+  const area = { x: 10, y: 82, w: 1160, h: 640 }, line = { x: 60, y: 300, w: 1000, h: 40 }, size = { w: 300, h: 100 }
+  const full = (b) => (b.y < 420 ? 0.1 : 0) // 질문 위쪽과, 비서가 방금 쓴 바로 아래 글
+  const spot = placeBubble(area, line, size, full, true)
+  assert.ok(spot.side === 'below' && spot.far > 0 && spot.y >= 420)
+})
+
 test('수식 명령은 읽을 글자로 세지 않고, 긴 줄은 더 오래 보여 준다', () => {
   assert.equal(readingTime('$6\\,\\text{N}\\cdot\\text{s}$'), readingTime('6 N s'))
   assert.ok(lookingTime({ w: 620, h: 28 }) > 1200)
   assert.ok(lookingTime({ w: 90, h: 28 }) < 800)
+})
+
+test('여백 글은 길어도 4초 남짓에 다 쓴다', () => {
+  assert.ok(writingTime('힘') >= 900)
+  assert.ok(writingTime('가'.repeat(300)) <= 4200)
 })

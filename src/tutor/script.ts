@@ -39,3 +39,6 @@ export const readingTime = (text: string) => Math.min(6500, 500 + text.replace(/
 
 /** 밑줄 그은 글을 읽는 시간(ms). 글자 수를 모르므로 줄의 길이로 어림한다. */
 export const lookingTime = ({ w, h }: { w: number; h: number }) => Math.min(2600, 500 + (w / Math.max(h, 12)) * 40)
+
+/** 여백에 글씨를 쓰는 시간(ms). 길어도 학생이 다 쓰기를 기다리며 지루하지 않을 만큼만 쓴다. */
+export const writingTime = (text: string) => Math.max(900, Math.min(4200, text.replace(/\s/g, '').length * 75))

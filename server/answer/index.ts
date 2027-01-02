@@ -356,6 +356,8 @@ function createEngine(ctx: Ctx) {
       yield say(outcome.dropped.length ? '자료에서 확실한 근거를 찾지 못했어요.' : '답을 만들지 못했어요. 다시 눌러 주세요.')
     }
     if (open !== keyOf(ask.region)) yield { do: 'back' }
+    // 까닭을 말하지 않고 여백에만 쓰려 했으면 말로도 답한다.
+    if (lacks && adds.length && said.every((text) => text === lacks)) yield say(adds[0].text)
 
     const taken = [...own.map((b) => b.box), ...library.taken(noteId, pageId)]
     for (const { text, latex } of adds) {

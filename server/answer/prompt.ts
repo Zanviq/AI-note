@@ -104,7 +104,7 @@ export function sheet(b: Brief): Sheet {
   }
   out.push('', `[질문한 쪽] ${name(b.asked)}`)
   for (const block of b.around) {
-    if (targetIds.has(block.id)) out.push(`▶ 학생이 짚은 글${block.confidence < 0.6 ? ' (흐리게 읽힘)' : ''}: ${flat(block.text)}`)
+    if (targetIds.has(block.id)) out.push(`▶ 학생이 짚은 글${block.confidence < 0.6 ? ' (흐리게 읽힘)' : ''}: ${flat(block.text)}${block.meant ? ` (쓰려던 말로 짐작되는 것: ${flat(block.meant)})` : ''}`)
     else write([block])
   }
   if (!b.around.length) out.push('(읽은 글 없음)')

@@ -14,11 +14,14 @@ function backup(commit: string) {
   const dir = process.env.DATA_DIR ?? 'data'
   if (!existsSync(join(dir, 'notes.db'))) return
   mkdirSync(join(dir, 'backups'), { recursive: true })
-  const copy = join(dir, 'backups', `notes-before-${commit}.db`)
-  rmSync(copy, { force: true })
+  // 다시 켜도 앞선 백업을 덮지 않게 이름에 시각을 넣는다.
+  const copy = join(dir, 'backups', `notes-${new Date().toISOString().replace(/\D/g, '')}-before-${commit}.db`)
   const db = new DatabaseSync(join(dir, 'notes.db'))
   try {
     db.prepare('VACUUM INTO ?').run(copy)
+  } catch (error) {
+    rmSync(copy, { force: true }) // 쓰다 만 파일
+    throw error
   } finally {
     db.close()
   }
@@ -40,7 +43,7 @@ while (true) {
     if (head !== built) {
       run('npm install --no-save --no-audit --no-fund')
       run('npm run build')
-      const stopped = server.exitCode !== null
+      const stopped = server.exitCode !== null || server.signalCode !== null
       if (stopped || run(`git diff --name-only ${running} ${head} -- "*.ts" ":!src" package-lock.json`)) {
         backup(head)
         if (!stopped) {

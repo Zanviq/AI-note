@@ -70,6 +70,9 @@ export type Glyph = { ink: Ink; w: number; own: 0 | 1 | 2 }
 
 /** 한 글자를 쓴다. 학생이 쓴 글자가 있으면 그 획을, 없으면 학생의 자모를 모아, 그것도 없으면 기본 획을 쓴다. */
 export function glyph(char: string, hand: Hand, rand: Random): Glyph | undefined {
+  // 그대로 쓰면 다른 글자로 읽히는 글자는 반듯한 쪽으로 물러난다. 기울기와 간격은 그대로다.
+  const weak = hand.weak?.[char]
+  if (weak) hand = { ...hand, chars: {}, places: {}, ...(weak === 2 && { parts: {} }) }
   const whole = hand.chars[char]
   let ink: Ink | undefined
   let own: Glyph['own'] = 0

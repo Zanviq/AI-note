@@ -28,4 +28,4 @@ IP 주소나 `localhost`가 아닌 도메인으로 열려면 `ALLOWED_HOSTS=note
 
 아직 로그인이 없다. 주소를 아는 사람은 모든 노트를 보고 고칠 수 있으니 공개 주소에 올리기 전에 막아야 한다.
 
-화면을 고칠 때는 `DESIGN.md`의 기준을 따른다. 글꼴 Wanted Sans(OFL-1.1)와 아이콘 Lucide(ISC)를 쓰고, `src/art/`의 그림은 Gemini로 만들었다.
+화면을 고칠 때는 `DESIGN.md`의 기준을 따른다. 글꼴은 Wanted Sans(OFL-1.1)를 쓴다. 아이콘과 펜 그림은 `src/icons.ts`에 직접 그렸고, `src/art/`의 표지 그림은 Gemini로 만들었다.

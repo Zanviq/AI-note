@@ -10,6 +10,7 @@ import { openPdf, type Pdf } from './pdf.ts'
 import { tidy } from './shape.ts'
 import { dropTab, keepTab, openTabs } from './tabs.ts'
 import { createToolbar } from './toolbar.ts'
+import { attachTutor } from './tutor/index.ts'
 import { askName, busy, esc, menu } from './ui.ts'
 import { HEAD, MAX_ZOOM, MIN_ZOOM, clampView, fitScale, nextZoom, toDocument, zoomAt, type View } from './view.ts'
 
@@ -23,6 +24,8 @@ type Action = {
   start: Spot
   spot: Spot
   startedAt: number
+  /** 처음 닿은 곳에서 가장 멀리 벗어난 거리(화면 px) */
+  travel: number
   stroke?: Stroke
   straight?: boolean
   /** 펜을 멈춘 자리. 잠깐 그대로 있으면 반듯한 도형으로 바꾼다. */
@@ -111,12 +114,14 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   let pdf: Pdf | undefined
   let closed = false
   const touches = new Map<number, Spot>()
+  const watchers = new Set<() => void>()
   let tapStart: { spot: Spot; at: number } | null = null
   const undo: Change[] = []
   const redo: Change[] = []
 
   const bar = createToolbar($('.toolbar'), {
     change() {
+      tutor.taps.flush()
       if (bar.tools.active !== 'lasso') select(null)
       commitText()
       redraw()
@@ -172,6 +177,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       for (const b of panel.hidden ? [] : panel.querySelectorAll('.thumb')) b.ariaCurrent = String(b === panel.querySelectorAll('.thumb')[here()])
       drawLive()
       placeText()
+      for (const run of watchers) run()
     })
   }
 
@@ -202,6 +208,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     const ctx = liveCtx
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
+    if (tutor.taps.held) drawOnPage(ctx, tutor.taps.held, note.pages.findIndex((p) => p.id === tutor.taps.held!.page), false)
     if (action?.stroke) drawOnPage(ctx, action.stroke, action.page, false)
     const thin = 1.5 / view.s
     ctx.strokeStyle = ACCENT
@@ -265,6 +272,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
 
   function step(from: Change[], to: Change[]) {
     commitText()
+    tutor.taps.flush()
     const change = action ? undefined : from.pop()
     if (!change) return
     select(null)
@@ -407,9 +415,10 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
 
   function begin(e: PointerEvent) {
     const spot = spotOf(e)
+    tutor.taps.down(spot, e.timeStamp)
     const at = toDocument(view, spot)
     const page = pageAt(at.x, at.y, tops)
-    const a: Action = { id: e.pointerId, type: e.pointerType, kind: 'none', page, start: spot, spot, startedAt: e.timeStamp, erased: [], loop: [] }
+    const a: Action = { id: e.pointerId, type: e.pointerType, kind: 'none', page, start: spot, spot, startedAt: e.timeStamp, travel: 0, erased: [], loop: [] }
     action = a
     if (editing) return commitText() // 글자를 쓰다가 바깥을 누르면 마치기만 한다
     const grabbed = grab(spot)
@@ -463,6 +472,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       if (a.kind === 'erase') erase(a, a.spot, spot)
       if (a.kind === 'lasso') a.loop.push(onPage(spot, a.page))
       a.spot = spot
+      a.travel = Math.max(a.travel, Math.hypot(spot.x - a.start.x, spot.y - a.start.y))
     }
     waitForShape(a)
     if ((a.kind === 'move' || a.kind === 'scale') && selection) {
@@ -487,11 +497,24 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
     selectItems(page, item ? [item] : [])
   }
 
-  function finish(discard = false) {
+  /** 두 번 톡 누른 것이면 가져간다. 지우개와 글자 도구에서는 누르는 것마다 하는 일이 따로 있다. */
+  function tapped(a: Action, at: number) {
+    if (!a.stroke && a.kind !== 'lasso' && a.kind !== 'move') return false
+    tutor.pen(a.type)
+    return tutor.taps.up({ ...a.start, from: a.startedAt, to: at, travel: a.travel }, a.stroke)
+  }
+
+  /** at은 뗀 시각. 없으면 떼지 않고 끝난 것이다. */
+  function finish(discard = false, at?: number) {
     const a = action
     action = null
     if (!a) return
     clearTimeout(a.rest?.timer)
+    if (at !== undefined && !discard && tapped(a, at)) {
+      if (!a.stroke) select(null)
+      live.style.mixBlendMode = 'normal'
+      return drawLive()
+    }
     const moved = Math.hypot(a.spot.x - a.start.x, a.spot.y - a.start.y) > TAP
     if (a.stroke && !discard) commit({ add: [a.stroke], remove: [] })
     if (a.erased.length) commit({ add: [], remove: a.erased })
@@ -573,6 +596,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
       finish(true)
     }
     tapStart = touches.size ? null : { spot, at: e.timeStamp }
+    if (tapStart) tutor.taps.down(spot, e.timeStamp)
     touches.set(e.pointerId, spot)
     speed = { x: 0, y: 0, at: e.timeStamp }
   }
@@ -584,12 +608,16 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   }
   live.onpointerup = live.onpointercancel = (e) => {
     if (e.pointerType === 'pen') lastPen = e.timeStamp
-    if (action?.id === e.pointerId) return finish()
+    if (action?.id === e.pointerId) return finish(false, e.type === 'pointerup' ? e.timeStamp : undefined)
     if (!touches.delete(e.pointerId) || touches.size) return
     if (tapStart && e.type === 'pointerup' && e.timeStamp - tapStart.at < 300) {
       if (editing) return commitText()
       const { x, y } = toDocument(view, tapStart.spot)
       const page = pageAt(x, y, tops)
+      if (tools.active !== 'text') {
+        tutor.pen('touch')
+        if (tutor.taps.up({ ...tapStart.spot, from: tapStart.at, to: e.timeStamp, travel: 0 })) return select(null)
+      }
       if (page >= 0 && (tools.active === 'text' || tools.active === 'lasso')) return tap(page, tapStart.spot)
     }
     if (e.timeStamp - speed.at < 50) glide(performance.now())
@@ -819,6 +847,35 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   onPicture.add(redraw)
   document.fonts.ready.then(() => { if (!closed) redraw() })
 
+  const tutor = attachTutor<Stroke>({
+    note, el: paper,
+    size: () => size,
+    view: () => view,
+    clamp: (next) => clampView(next, size, tops.at(-1)!),
+    setView(next) {
+      cancelAnimationFrame(fling)
+      view = clampView(next, size, tops.at(-1)!)
+      redraw()
+    },
+    top(id) {
+      const index = note.pages.findIndex((p) => p.id === id)
+      return index < 0 ? undefined : tops[index]
+    },
+    items: (id) => items.get(id) ?? [],
+    picture: (page) => (page.pdf === undefined ? undefined : pdf?.peek(page.pdf)),
+    warm: (page) => { if (page.pdf !== undefined) pdf?.warm(page.pdf) },
+    busy: () => !!action || !!editing,
+    watch(run) {
+      watchers.add(run)
+      return () => watchers.delete(run)
+    },
+    keep: (add) => commit({ add, remove: [] }),
+  }, (inks) => {
+    const kept = inks.filter((ink) => note.pages.some((p) => p.id === ink.page))
+    if (kept.length) commit({ add: kept, remove: [] })
+    drawLive()
+  })
+
   const resize = new ResizeObserver(() => {
     const next = { w: paper.clientWidth, h: paper.clientHeight }
     if (!next.w || !next.h) return
@@ -846,6 +903,7 @@ export async function openEditor(root: HTMLElement, note: Note, fail: (error: un
   return () => {
     finish()
     commitText()
+    tutor.close()
     closed = true
     if (size.w) places.set(note.id, { view, fit: fitScale(size) })
     bar.close()

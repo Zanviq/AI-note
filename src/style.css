@@ -2,7 +2,7 @@
 
 /* 먹과 노랑. 아래 줄의 값만 정하고 나머지는 섞어서 만든다. a 대표 색, b 강조 색, on a 위의 글자 */
 :root {
-  --bg: #eeeff1; --surface: #fff; --ink: #17181b; --a: #1a1b1f; --b: #ffdf3d; --c: #c6cad2; --on: #ffe65c; --red: #c02c20;
+  --bg: #eeeff1; --surface: #fff; --ink: #17181b; --a: #1a1b1f; --b: #ffdf3d; --c: #c6cad2; --on: #ffe65c; --red: #c02c20; --t: #2746c9;
   --muted: color-mix(in oklab, var(--ink) 66%, var(--bg));
   --bar: color-mix(in oklab, var(--c) 70%, var(--bg));
   --line: color-mix(in srgb, var(--ink) 11%, #0000);
@@ -188,6 +188,7 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .bar { --side: 10px; flex: none; display: flex; align-items: center; box-sizing: content-box; height: 52px; padding: env(safe-area-inset-top) calc(var(--side) + env(safe-area-inset-right)) 0 calc(var(--side) + env(safe-area-inset-left)); background: var(--bar); border-bottom: 1px solid var(--line); }
 .foot { height: 46px; padding-top: 0; padding-bottom: env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--line); }
 .foot span { flex: 1; }
+.bar [inert], .foot[inert] > * { opacity: .32; }
 .count, .zoom { min-width: 60px; height: 44px; padding: 0 6px; border-radius: 9px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .count:active, .zoom:active { background: var(--press); }
 .tabs { flex: 1; align-self: stretch; display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0 6px; overflow-x: auto; scrollbar-width: none; font-size: 14px; }
@@ -225,10 +226,70 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
 .panel li .icon { margin-right: -12px; }
 .panel li .icon svg { width: 17px; }
 
+/* ---- 설명 화면: 비서의 펜, 말풍선, 사이드바 ---- */
+.tutor-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tutor-layer canvas { cursor: inherit; }
+.tutor-pen { position: absolute; left: 0; top: 0; width: 64px; height: 64px; filter: drop-shadow(0 2px 2px #0003); transform-origin: 3px 61px; transition: rotate .12s var(--ease), filter .12s; }
+.tutor-pen svg { display: block; }
+.tutor-pen.up { rotate: -5deg; filter: drop-shadow(5px 9px 4px #0002); }
+.tutor-sum { position: absolute; left: 0; top: 0; width: max-content; line-height: 1.3; white-space: nowrap; }
+.tutor-sum.flow { white-space: normal; }
+.tutor-sum .katex { font-size: 1.1em; }
+.bubble { --fill-b: var(--surface); position: absolute; z-index: 3; left: 0; top: 0; width: max-content; min-width: 200px; max-width: min(352px, calc(100% - 20px)); border-radius: 14px; background: var(--fill-b); box-shadow: 0 0 0 1.5px var(--a), 0 6px 18px #0000001f; word-break: keep-all; overflow-wrap: anywhere; transition: opacity .12s; }
+.bubble::before { content: ''; position: absolute; width: 15px; height: 15px; rotate: 45deg; background: var(--fill-b); border: 0 solid var(--a); }
+.bubble[data-side=below]::before { top: -8.5px; left: calc(var(--tail) - 7px); border-width: 1.5px 0 0 1.5px; }
+.bubble[data-side=above]::before { bottom: -8.5px; left: calc(var(--tail) - 7px); border-width: 0 1.5px 1.5px 0; }
+.bubble[data-side=right]::before { left: -8.5px; top: calc(var(--tail-y) - 7px); border-width: 0 0 1.5px 1.5px; }
+.bubble[data-side=left]::before { right: -8.5px; top: calc(var(--tail-y) - 7px); border-width: 1.5px 1.5px 0 0; }
+.bubble[data-side=over]::before { display: none; }
+.bubble.mute { opacity: 0; pointer-events: none; }
+.bubble.faint { opacity: .2; }
+.bubble .grip { position: absolute; z-index: 1; inset: 0 0 auto; height: 44px; cursor: grab; touch-action: none; }
+.bubble .grip .icon { position: absolute; top: 0; right: 0; color: var(--muted); }
+.bubble .grip .icon svg { width: 17px; }
+.bubble .said { max-height: min(46dvh, 420px); padding: 11px 42px 11px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.bubble .said:not(:has(.part:not([hidden]))) { padding: 0; }
+.said { font-size: 16px; line-height: 1.6; }
+.said .part + .part { margin-top: 2px; }
+.said ul { display: grid; gap: 2px; padding: 2px 0 2px 16px; list-style: disc; }
+.said b { font-weight: 700; background: linear-gradient(var(--b) 0 0) 0 86% / 100% 34% no-repeat; }
+.said code { font: inherit; color: var(--muted); }
+.said .katex { font-size: 1.08em; }
+.said .katex-display { margin: 4px 0; overflow: auto hidden; }
+.after { padding: 0 16px; }
+.bubble .think { padding-right: 30px; }
+.think { display: flex; align-items: center; gap: 5px; min-height: 44px; color: var(--muted); font-size: 14px; }
+.said:has(.part:not([hidden])) + .after .think { min-height: 24px; padding-bottom: 8px; }
+.think i { width: 7px; height: 7px; border-radius: 50%; background: var(--t); }
+.think span:not(:empty) { margin-left: 5px; }
+.oops { padding: 11px 26px 4px 0; font-weight: 550; }
+.sources { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
+.sources button { min-height: 36px; max-width: 100%; padding: 0 12px; border-radius: 9px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 42%, #0000); color: var(--t); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; margin: 0 -10px; padding-bottom: 4px; font-size: 14px; }
+.acts button { min-height: 44px; padding: 0 10px; border-radius: 9px; color: var(--muted); font-weight: 600; }
+.acts span { padding: 0 10px; color: var(--muted); }
+.after form { display: flex; gap: 6px; padding: 4px 0 12px; }
+.after input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 48%, #0000); background: none; font-size: 16px; }
+.after form button, .acts .primary { min-height: 44px; padding: 0 14px; border-radius: 10px; background: var(--a); color: var(--on); font-weight: 650; }
+.acts .primary { margin-left: 10px; }
+.tour { position: absolute; z-index: 3; left: 50%; bottom: 14px; translate: -50%; display: flex; padding: 5px; border-radius: 14px; background: var(--surface); box-shadow: var(--high); white-space: nowrap; }
+.tour button { min-height: 46px; padding: 0 16px; border-radius: 10px; font-weight: 600; }
+.tour .primary { background: var(--b); }
+.panel.tutor { width: min(360px, 42%); padding-bottom: 12px; }
+.tutor .said, .tutor .after, .tutor .earlier { padding-inline: 20px; }
+.tutor .said { padding-top: 4px; padding-bottom: 10px; }
+.tutor .part + .part { margin-top: 10px; }
+.earlier summary { min-height: 40px; color: var(--muted); font-size: 14px; line-height: 40px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.earlier details[open] { padding-bottom: 12px; }
+.book { position: absolute; z-index: 2; inset: 0; background: color-mix(in oklab, var(--bg), var(--a) 12%); box-shadow: -8px 0 24px #0003; }
+.book header { position: absolute; z-index: 4; top: 12px; left: 50%; translate: -50%; display: flex; align-items: center; max-width: calc(100% - 24px); padding: 4px 6px 4px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--high); }
+.book strong { min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book a { flex: none; margin-left: 10px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 14px; font-weight: 600; line-height: 44px; }
+
 #error { position: fixed; z-index: 20; left: 50%; bottom: 24px; width: max-content; max-width: calc(100vw - 32px); padding: 14px 20px; translate: -50%; border-radius: 12px; background: #9c231a; color: #fff; font-weight: 550; box-shadow: var(--high); }
 
 @media (hover: hover) {
-  .icon:enabled:hover, a.icon:hover, .more:hover, .menu button:hover, .selection button:hover, .side > a:not([aria-current]):hover, .side-list a:hover, .x:hover, .add:hover, .pen:hover, .count:hover, .zoom:hover { background: var(--press); }
+  .icon:enabled:hover, a.icon:hover, .more:hover, .menu button:hover, .selection button:hover, .side > a:not([aria-current]):hover, .side-list a:hover, .x:hover, .add:hover, .pen:hover, .count:hover, .zoom:hover, .acts button:not(.primary):hover, .tour button:not(.primary):hover, .sources button:hover, .book a:hover { background: var(--press); }
   .icon[aria-pressed=true]:hover, .pen[aria-pressed=true]:hover { background: var(--soft); }
   .make button:not(:first-child):hover { background: var(--press); }
   .make button:first-child:hover { background: color-mix(in oklab, var(--b), var(--a) 8%); }
@@ -240,6 +301,16 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   .popup { animation: open .14s var(--ease); }
   dialog[open] { animation: open .18s var(--ease); }
   @keyframes open { from { opacity: 0; scale: .96; } }
+  .part:not(.still) span[style] { animation: word .2s calc(var(--i) * 26ms) both; }
+  .held .part span[style] { animation-play-state: paused; }
+  @keyframes word { from { opacity: 0; } }
+  .think i { animation: think 1s infinite; }
+  .think i:nth-child(2) { animation-delay: .15s; }
+  .think i:nth-child(3) { animation-delay: .3s; }
+  @keyframes think { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+  .book { animation: book .26s var(--ease); }
+  .book.away { translate: 100%; transition: translate .2s ease-in; }
+  @keyframes book { from { translate: 100%; } }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (max-width: 760px) {
@@ -262,4 +333,5 @@ legend { padding: 0 0 10px; font-size: 14px; font-weight: 600; }
   .bar { --side: 2px; }
   .tabs { margin: 0; }
   .panel { position: absolute; inset: 0 0 0 auto; box-shadow: var(--high); }
+  .panel.tutor { z-index: 4; inset: auto 0 0; width: auto; height: 42%; margin: 0; border-radius: 16px 16px 0 0; }
 }
